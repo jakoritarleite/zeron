@@ -407,7 +407,7 @@ fn stage_plain_file(path: &Path) -> Result<StagedAttachment, String> {
 /// Stage an image pasted from the clipboard. A BMP (what Windows puts there for
 /// a screenshot) is converted to PNG like [`stage_file`] does; one that won't
 /// decode stays as pasted.
-pub fn stage_clipboard_image(image: Image) -> StagedAttachment {
+pub fn stage_clipboard_image(image: Image) -> Result<StagedAttachment, String> {
     let image = if image.format == ImageFormat::Bmp
         && let Ok(png) = bmp_to_png(&image)
     {
@@ -415,7 +415,17 @@ pub fn stage_clipboard_image(image: Image) -> StagedAttachment {
     } else {
         image
     };
-    StagedAttachment::from_image(ensure_extension("image", image.format), image)
+    // A paste never goes through `read_regular_file`, so the cap has to be
+    // enforced here: an oversized clipboard image otherwise stages fine and
+    // only dies mid-send on the engine's own cap, as "the device may be
+    // offline".
+    if image.bytes.len() as u64 > MAX_ATTACHMENT_BYTES {
+        return Err("The pasted image is too large (24 MB max).".into());
+    }
+    Ok(StagedAttachment::from_image(
+        ensure_extension("image", image.format),
+        image,
+    ))
 }
 
 /// Windows screenshots are BMP, but no agent harness inlines BMP and the
@@ -1582,7 +1592,8 @@ mod tests {
 
     #[test]
     fn pasted_bmp_screenshot_is_staged_as_an_opaque_png() {
-        let staged = stage_clipboard_image(Image::from_bytes(ImageFormat::Bmp, clipboard_bmp()));
+        let staged = stage_clipboard_image(Image::from_bytes(ImageFormat::Bmp, clipboard_bmp()))
+            .expect("stages");
         assert_eq!(staged.image().unwrap().format, ImageFormat::Png);
         assert_eq!(staged.name, "image.png");
         let png = image::load_from_memory(staged.bytes()).unwrap();
@@ -1627,9 +1638,22 @@ mod tests {
             "broken.bmp is not a valid image."
         );
 
-        let pasted = stage_clipboard_image(Image::from_bytes(ImageFormat::Bmp, broken));
+        let pasted =
+            stage_clipboard_image(Image::from_bytes(ImageFormat::Bmp, broken)).expect("stages");
         assert_eq!(pasted.image().unwrap().format, ImageFormat::Bmp);
         assert_eq!(pasted.name, "image.bmp");
+    }
+
+    #[test]
+    fn oversized_paste_is_refused_before_the_upload() {
+        let image = Image::from_bytes(
+            ImageFormat::Png,
+            vec![0; MAX_ATTACHMENT_BYTES as usize + 1],
+        );
+        assert_eq!(
+            stage_clipboard_image(image).err().unwrap(),
+            "The pasted image is too large (24 MB max)."
+        );
     }
 
     #[test]

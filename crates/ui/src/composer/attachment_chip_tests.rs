@@ -228,7 +228,7 @@ fn attachments_without_chips_are_left_alone(cx: &mut gpui::TestAppContext) {
                 .attachments
                 .entry(key)
                 .or_default()
-                .push(crate::attachments::stage_clipboard_image(png()));
+                .push(crate::attachments::stage_clipboard_image(png()).expect("stages"));
             composer
                 .input
                 .update(cx, |input, cx| input.set_text("hello", cx));
@@ -267,7 +267,7 @@ fn only_attachments_without_a_chip_get_a_tile(cx: &mut gpui::TestAppContext) {
                 .attachments
                 .entry(key)
                 .or_default()
-                .push(crate::attachments::stage_clipboard_image(png()));
+                .push(crate::attachments::stage_clipboard_image(png()).expect("stages"));
         })
         .unwrap();
     cx.run_until_parked();

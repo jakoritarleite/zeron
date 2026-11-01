@@ -181,7 +181,10 @@ impl Uploads {
             .map(|(_, path)| std::fs::metadata(path).map(|m| m.len()).unwrap_or(0))
             .sum();
         if (staged + data.len() as u64) * 3 / 4 > MAX_BYTES {
-            let _ = std::fs::remove_dir_all(&dir);
+            // Never wipe the staging dir here: sibling chunks are still in
+            // flight, and a retried one would recreate the dir and ack, so
+            // commit would find a hole instead of this error. The sweep
+            // reclaims it.
             return Err(EngineError::Other("Upload too large".into()));
         }
         std::fs::write(dir.join(format!("{at:06}.b64")), data)?;

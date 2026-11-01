@@ -6620,7 +6620,6 @@ impl Composer {
                         images
                             .into_iter()
                             .map(attachments::stage_clipboard_image)
-                            .map(Ok)
                             .collect()
                     },
                     cx,
