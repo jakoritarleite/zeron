@@ -266,6 +266,9 @@ const MONO_FONT_SIZES: [f32; 10] = [10.0, 11.0, 12.0, 12.5, 13.0, 14.0, 15.0, 16
 /// "Math size" choices, in percent of the text around a formula.
 const MATH_SIZES: [u16; 6] = [90, 100, 110, 120, 135, 150];
 
+/// "Sessions per section" choices; 0 shows every session.
+const SIDEBAR_SESSION_LIMITS: [u32; 5] = [0, 5, 10, 20, 30];
+
 /// Ladder position of a stored math size; a hand-edited value in range but
 /// off the ladder snaps to the nearest rung.
 fn nearest_math_size_ix(size: u16) -> usize {
@@ -338,6 +341,7 @@ pub struct AppearancePage {
     surface_select: widgets::SelectState,
     background_effect_select: widgets::SelectState,
     reduce_motion_select: widgets::SelectState,
+    sidebar_list_select: widgets::SelectState,
     import_dialog: Option<ImportDialog>,
     background_adjustment_dialog: Option<BackgroundAdjustmentDialog>,
     review_entry: Option<String>,
@@ -724,6 +728,7 @@ impl AppearancePage {
             surface_select: widgets::SelectState::default(),
             background_effect_select: widgets::SelectState::default(),
             reduce_motion_select: widgets::SelectState::default(),
+            sidebar_list_select: widgets::SelectState::default(),
             import_dialog: None,
             background_adjustment_dialog: None,
             review_entry: None,
@@ -4181,6 +4186,33 @@ impl Render for AppearancePage {
             }
         }
 
+        let limit = crate::settings::current(cx).sidebar_session_limit;
+        let limit_control = widgets::select(
+            "sidebar-session-limit",
+            "Sessions per section",
+            &theme,
+            |page: &mut Self| &mut page.sidebar_list_select,
+        )
+        .options(
+            SIDEBAR_SESSION_LIMITS.into_iter().map(|value| {
+                widgets::SelectOption::new(if value == 0 {
+                    "All".to_string()
+                } else {
+                    value.to_string()
+                })
+            }),
+            SIDEBAR_SESSION_LIMITS
+                .into_iter()
+                .position(|value| value == limit)
+                .unwrap_or_default(),
+        )
+        .width(120.0)
+        .on_select(|_, ix, _, cx| {
+            crate::settings::set_sidebar_session_limit(SIDEBAR_SESSION_LIMITS[ix], cx);
+            cx.notify();
+        })
+        .render(&self.sidebar_list_select, cx);
+
         let scrollbar = popover::rail(self, "appearance-page-scrollbar", &theme, cx);
         div()
             .id("appearance-page-host")
@@ -4263,6 +4295,30 @@ impl Render for AppearancePage {
                                     &theme,
                                     "Motion",
                                     widgets::section_card(&theme).mt_0().children(motion_rows),
+                                ))
+                                .child(widgets::section(
+                                    &theme,
+                                    "Sidebar",
+                                    widgets::section_card(&theme).mt_0().child(
+                                        widgets::card_row(&theme, true)
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w(px(160.0))
+                                                    .child(widgets::row_title(
+                                                        &theme,
+                                                        "Sessions per section",
+                                                    ))
+                                                    .child(widgets::meta_line(
+                                                        &theme,
+                                                        vec![div()
+                                                            .child("Fold longer sections and projects behind \"Show N more\".")
+                                                            .into_any_element()],
+                                                    )),
+                                            )
+                                            .child(limit_control)
+                                            .search_anchor(SettingId::SidebarSessionLimit),
+                                    ),
                                 ))
                                 .child(
                                     widgets::section_card(&theme)

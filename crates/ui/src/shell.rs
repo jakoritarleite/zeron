@@ -1133,6 +1133,9 @@ fn sidebar_row_height(compact: bool, show_label: bool, branch: bool, pr: bool) -
 
 /// Flex gap between sidebar list items.
 const SIDEBAR_LIST_GAP: f32 = 2.0;
+/// The "Show N more" row that folds a long section or project past the
+/// Appearance limit.
+const SIDEBAR_FOLD_ROW_HEIGHT: f32 = 28.0;
 /// Fixed vertical slot occupied by one active sidebar card.
 #[cfg(test)]
 const SIDEBAR_SESSION_SLOT: f32 = 61.0 + SIDEBAR_LIST_GAP;
@@ -2133,6 +2136,17 @@ pub struct Shell {
     pub(super) archived_shown: usize,
     /// Ephemeral collapsed project/device sections, keyed by organization + id.
     pub(super) sidebar_collapsed_groups: std::collections::HashSet<String>,
+    /// Sections and groups the user opened past [`UiSettings::sidebar_session_limit`].
+    pub(super) sidebar_expanded_lists: std::collections::HashSet<String>,
+    /// Folds toggled since the last render; each starts its height tween from
+    /// whatever the fold last drew.
+    pub(super) sidebar_fold_pending: std::collections::HashSet<String>,
+    /// The fold row the pointer is over. Tracked here because a clicked row
+    /// moves out from under the pointer before hover can be re-tested.
+    pub(super) sidebar_fold_hover: Option<String>,
+    /// Sessions the sidebar's folds hide this frame. Jump shortcuts and
+    /// cycling skip them, so ⌘N numbers only rows on screen.
+    pub(super) sidebar_folded_ids: std::collections::HashSet<String>,
     /// In-flight disclosure tweens, shared by device groups, Pinned and Archived.
     pub(super) sidebar_disclosure_motion:
         std::collections::HashMap<String, SidebarDisclosureMotion>,
@@ -2746,6 +2760,10 @@ impl Shell {
             sessions_open: true,
             archived_shown: 0,
             sidebar_collapsed_groups: std::collections::HashSet::new(),
+            sidebar_expanded_lists: std::collections::HashSet::new(),
+            sidebar_fold_pending: std::collections::HashSet::new(),
+            sidebar_fold_hover: None,
+            sidebar_folded_ids: std::collections::HashSet::new(),
             sidebar_reveal_motions: std::collections::HashSet::new(),
             sidebar_disclosure_motion: std::collections::HashMap::new(),
             jump_hints: false,

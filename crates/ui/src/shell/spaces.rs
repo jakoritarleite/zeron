@@ -5285,6 +5285,7 @@ impl Shell {
             let pins: HashSet<&str> = pinned_order.iter().map(String::as_str).collect();
             visible.retain(|id| !pins.contains(id.as_str()));
         }
+        visible.retain(|id| !self.sidebar_folded_ids.contains(id));
         visible
     }
 
@@ -5498,6 +5499,123 @@ impl Shell {
             change_request,
             group,
         }
+    }
+
+    /// Folds a section or project group past the Appearance limit, ending it
+    /// with the row that opens the rest. The hidden rows glide in and out on
+    /// the sidebar's collapse tween, so the fold reads like a disclosure.
+    fn fold_sidebar_rows(
+        &mut self,
+        key: &str,
+        rows: &mut Vec<SidebarKeyedRow>,
+        ids: &[String],
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) {
+        let limit = self.settings.sidebar_session_limit as usize;
+        if limit == 0 || rows.len() <= limit {
+            self.sidebar_expanded_lists.remove(key);
+            self.sidebar_fold_pending.remove(key);
+            self.sidebar_disclosure_motion
+                .remove(&format!("fold:{key}"));
+            return;
+        }
+        let expanded = self.sidebar_expanded_lists.contains(key);
+        let hidden = rows.len() - limit;
+        // Jump shortcuts and cycling skip what the fold hides.
+        if !expanded {
+            self.sidebar_folded_ids
+                .extend(ids.iter().skip(limit).cloned());
+        }
+        let rest = rows.split_off(limit);
+        let rest_height = rest.iter().map(|(_, height, _)| height).sum::<f32>()
+            + SIDEBAR_LIST_GAP * rest.len().saturating_sub(1) as f32;
+        let fold_key = format!("fold:{key}");
+        if self.sidebar_fold_pending.remove(key) && !self.reduced_motion {
+            // The tween starts from the height the fold last drew, so a click
+            // mid-flight turns the rows around instead of jumping.
+            let (from, to) = if expanded {
+                (0.0, rest_height)
+            } else {
+                (rest_height, 0.0)
+            };
+            self.begin_sidebar_disclosure_motion(&fold_key, from, to);
+        }
+        let tween = self
+            .sidebar_disclosure_motion
+            .get(&fold_key)
+            .copied()
+            .filter(|motion| motion.animating());
+        let drawn = tween.map_or(if expanded { rest_height } else { 0.0 }, |motion| {
+            motion.current()
+        });
+        if expanded || tween.is_some() {
+            let content = div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(SIDEBAR_LIST_GAP))
+                .children(rest.into_iter().map(|(_, _, row)| row));
+            rows.push((
+                format!("fold-rest:{key}"),
+                drawn,
+                self.render_sidebar_disclosure_body(
+                    &fold_key,
+                    expanded,
+                    rest_height,
+                    content.into_any_element(),
+                ),
+            ));
+        }
+        let toggle = key.to_owned();
+        // Hover is carried in shell state rather than a style hover: the row
+        // moves under the pointer on click, and a style hover would stay lit
+        // until the next mouse move re-tested it.
+        let hovered = self.sidebar_fold_hover.as_deref() == Some(key);
+        let hover_key = key.to_owned();
+        let row = div()
+            .id(SharedString::from(format!("sidebar-fold-{key}")))
+            .debug_selector({
+                let key = key.to_owned();
+                move || format!("sidebar-fold-{key}")
+            })
+            .h(px(SIDEBAR_FOLD_ROW_HEIGHT))
+            .px(px(Theme::SPACE_SM))
+            .flex()
+            .items_center()
+            .text_size(crate::typography::ui_rems(12.0))
+            .text_color(if hovered {
+                theme.text
+            } else {
+                theme.text_muted
+            })
+            .cursor_pointer()
+            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                if *hovered {
+                    this.sidebar_fold_hover = Some(hover_key.clone());
+                } else if this.sidebar_fold_hover.as_deref() == Some(hover_key.as_str()) {
+                    this.sidebar_fold_hover = None;
+                }
+                cx.notify();
+            }))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.sidebar_fold_hover = None;
+                this.sidebar_fold_pending.insert(toggle.clone());
+                if !this.sidebar_expanded_lists.remove(&toggle) {
+                    this.sidebar_expanded_lists.insert(toggle.clone());
+                }
+                cx.notify();
+            }))
+            .child(if expanded {
+                "Show less".to_string()
+            } else {
+                format!("Show {hidden} more")
+            });
+        rows.push((
+            format!("fold:{key}"),
+            SIDEBAR_FOLD_ROW_HEIGHT,
+            row.into_any_element(),
+        ));
     }
 
     pub(super) fn render_active_rows(
@@ -5741,6 +5859,8 @@ impl Shell {
             .enumerate()
             .map(|(index, id)| (id, index))
             .collect();
+        // Refilled as each group folds, for the next frame's jump shortcuts.
+        self.sidebar_folded_ids.clear();
         let mut slot = 0usize;
         let mut rendered = Vec::new();
         let mut moving_row = None;
@@ -5770,6 +5890,7 @@ impl Shell {
                 .filter(|row| project_group && row.chat.space_id.is_none())
                 .map(|row| row.chat.device_id.clone());
             let mut rendered_rows = Vec::with_capacity(rows.len());
+            let row_ids: Vec<String> = rows.iter().map(|row| row.chat.id.clone()).collect();
             for (group_index, row) in rows.into_iter().enumerate() {
                 let ActiveChatRow {
                     status,
@@ -5923,6 +6044,7 @@ impl Shell {
                 rendered_rows.push((format!("c:{}", chat.id), slot_height, element));
             }
 
+            self.fold_sidebar_rows(&drag_group, &mut rendered_rows, &row_ids, theme, cx);
             let Some((key, label)) = group else {
                 rendered.extend(rendered_rows);
                 if !pinned_group {

@@ -101,6 +101,8 @@ settings_index! {
         "blur dim image"),
     (ReduceMotion, Appearance, Some("Motion"), "Reduce motion",
         "animations accessibility"),
+    (SidebarSessionLimit, Appearance, Some("Sidebar"), "Sessions per section",
+        "limit hide show more fold collapse chats projects list"),
     (PauseAnimations, Appearance, Some("Motion"), "Pause animations in background",
         "focus unfocused inactive window battery"),
     (SmoothScrolling, Appearance, Some("Motion"), "Smooth scrolling",

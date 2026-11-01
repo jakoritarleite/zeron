@@ -834,6 +834,14 @@ pub fn set_math_font(font: MathFont, cx: &mut App) {
     }
 }
 
+pub fn set_sidebar_session_limit(limit: u32, cx: &mut App) {
+    if update(SavePolicy::Immediate, cx, |settings| {
+        settings.sidebar_session_limit = limit;
+    }) {
+        cx.refresh_windows();
+    }
+}
+
 pub fn set_math_size(size: u16, cx: &mut App) {
     if update(SavePolicy::Immediate, cx, |settings| {
         settings.math_size = size;
@@ -1094,6 +1102,9 @@ pub struct UiSettings {
     pub sidebar_show_project_filter: bool,
     /// The Archived accordion below the active session list.
     pub sidebar_show_archived: bool,
+    /// Active sessions a sidebar section or project group shows before folding
+    /// the rest behind a "Show N more" row. `0` shows every session.
+    pub sidebar_session_limit: u32,
     /// The sidebar's "Star on GitHub" banner was dismissed (its close button
     /// or following the link). Device-local; never shown again once set.
     pub github_star_banner_dismissed: bool,
@@ -1304,6 +1315,7 @@ impl Default for UiSettings {
             sidebar_show_pull_request: true,
             sidebar_show_project_filter: true,
             sidebar_show_archived: true,
+            sidebar_session_limit: 0,
             github_star_banner_dismissed: false,
             last_space_id: None,
             last_project_action_by_space_id: std::collections::HashMap::new(),
@@ -2150,6 +2162,7 @@ impl UiSettings {
             sidebar_show_pull_request,
             sidebar_show_project_filter,
             sidebar_show_archived,
+            sidebar_session_limit,
             github_star_banner_dismissed,
             last_space_id,
             last_project_action_by_space_id,
@@ -3318,6 +3331,7 @@ mod tests {
             sidebar_show_pull_request: false,
             sidebar_show_project_filter: false,
             sidebar_show_archived: false,
+            sidebar_session_limit: 7,
             github_star_banner_dismissed: true,
             last_space_id: Some("space-1".into()),
             last_project_action_by_space_id: std::collections::HashMap::from([(

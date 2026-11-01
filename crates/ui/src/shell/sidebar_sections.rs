@@ -992,6 +992,63 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_long_section_folds_behind_show_more(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let window = test_shell(cx, dir.path());
+        window
+            .update(cx, |shell, _, cx| {
+                prepare(shell, cx);
+                shell.settings.sidebar_session_limit = 1;
+                shell.assign_sidebar_section("regular", Some("a"), cx);
+                shell.assign_sidebar_section("other", Some("a"), cx);
+                shell.debug_gate = Some(super::GatePhase::Ready);
+                crate::motion::set_reduced_motion(cx, true);
+            })
+            .unwrap();
+        let mut cx = gpui::VisualTestContext::from_window(window.into(), cx);
+        cx.simulate_resize(gpui::size(px(1200.0), px(900.0)));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("session-slot-regular").is_some());
+        assert!(cx.debug_bounds("session-slot-other").is_none());
+        // ⌘N numbers only the rows on screen.
+        let order = |cx: &mut gpui::VisualTestContext| {
+            window
+                .update(cx, |shell, _, cx| shell.sidebar_visible_order(cx))
+                .unwrap()
+        };
+        assert_eq!(order(&mut cx), ["pin", "regular"]);
+        let fold = cx
+            .debug_bounds("sidebar-fold-regular:section:a")
+            .expect("a folded section offers its hidden rows");
+        cx.simulate_click(fold.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("session-slot-other").is_some());
+        assert_eq!(order(&mut cx), ["pin", "regular", "other"]);
+        // The row moved out from under the pointer: its hover must clear on
+        // click instead of staying lit until the next mouse move.
+        let fold = cx
+            .debug_bounds("sidebar-fold-regular:section:a")
+            .expect("the row stays below the opened list");
+        cx.simulate_mouse_move(fold.center(), None, gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(
+            window
+                .update(&mut cx, |shell, _, _| shell.sidebar_fold_hover.clone())
+                .unwrap()
+                .as_deref(),
+            Some("regular:section:a")
+        );
+        cx.simulate_click(fold.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(
+            window
+                .update(&mut cx, |shell, _, _| shell.sidebar_fold_hover.clone())
+                .unwrap(),
+            None
+        );
+    }
+
+    #[gpui::test]
     fn sections_transfer_between_pins_sections_and_regular_without_duplicates(
         cx: &mut gpui::TestAppContext,
     ) {
