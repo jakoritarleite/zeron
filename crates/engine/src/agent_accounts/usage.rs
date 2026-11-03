@@ -593,6 +593,7 @@ pub(super) fn opencode_usage_snapshot(body: &serde_json::Value) -> Option<UsageS
     (!windows.is_empty()).then_some(UsageSnapshot {
         windows,
         plan_label: None,
+        codex_reset_credits: None,
     })
 }
 
