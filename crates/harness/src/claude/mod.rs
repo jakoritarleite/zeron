@@ -10,10 +10,16 @@
 //!   transport the Claude Agent SDK's `query()` drives, and was re-validated
 //!   live against 2.1.228: `can_use_tool` control requests arrive and
 //!   allow/deny responses are honored). The alternative channel — an MCP
-//!   permission tool — needs a server process and was rejected. Tool calls
-//!   auto-allow (zeron sessions run unattended, parity with the ACP
-//!   harness's preferred-allow behavior); `AskUserQuestion` round-trips
-//!   through [`RunControls::request_input`].
+//!   permission tool — needs a server process and was rejected. The run's
+//!   access mode decides what is asked: full access allows every tool call
+//!   (as every run did before modes), auto-accept edits allows the edit
+//!   tools and asks before the rest, supervised asks before each; a yes/no
+//!   question through [`RunControls::request_input`]. `AskUserQuestion`
+//!   round-trips through it too.
+//! - ACCESS AND PLAN MODES map onto the CLI's `--permission-mode`
+//!   ([`permission_mode`]) and change on the live process with
+//!   `set_permission_mode`. Plan mode ends when the person approves
+//!   `ExitPlanMode`; the run then continues in its access mode.
 //! - DONE is the CLI's own `result` frame, eagerly: background work (a
 //!   spawned subagent) never holds the turn. The CLI natively runs a second
 //!   wake turn when a background task finishes — a fresh `init` (same
@@ -60,15 +66,16 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
 
 use zeron_proto::{
-    AgentEvent, DoneStatus, HarnessId, Model, ReasoningLevel, RunRequest, SlashCommand,
+    AccessMode, AgentEvent, DoneStatus, HarnessId, Model, ReasoningLevel, RunRequest, SlashCommand,
     SteeringMode, UserInputAnswer, UserInputQuestion,
 };
 
+use crate::approval::{self, Action};
 use crate::process::{Child, ChildStdin, Command, Stdio};
 use crate::{Harness, HarnessError, RunControls, Signal, send_signal, shutdown_child};
 use catalog::{apply_ultrathink, to_effort};
 use normalize::Normalizer;
-use wire::{ControlRequestFrame, Frame, allow_response, control_response_line};
+use wire::{ControlRequestFrame, Frame, allow_response, control_response_line, deny_response};
 
 /// Locate the device's installed Claude Code CLI: our own PATH, then the
 /// login-shell PATH snapshot (the user's shell init shapes PATH in ways a
@@ -140,6 +147,108 @@ fn option_is_on(options: &serde_json::Map<String, Value>, key: &str) -> bool {
         _ => false,
     }
 }
+
+/// What a run may do without asking. `auto_approve` keeps meaning full
+/// access, whatever the mode says.
+fn access(request: &RunRequest) -> AccessMode {
+    if request.auto_approve {
+        AccessMode::FullAccess
+    } else {
+        request.access
+    }
+}
+
+/// The CLI permission mode a run's access mode works in. Full access is
+/// `bypassPermissions` only with `auto_approve`, as before modes: without it
+/// the run stays in `default` and every tool call is allowed when asked,
+/// so no request launches with a skip-permissions flag it did not before
+/// (the CLI refuses those as root outside a sandbox).
+fn access_permission_mode(request: &RunRequest) -> &'static str {
+    if request.auto_approve {
+        return "bypassPermissions";
+    }
+    match request.access {
+        AccessMode::AutoAcceptEdits => "acceptEdits",
+        AccessMode::Supervised | AccessMode::FullAccess => "default",
+    }
+}
+
+/// The `--permission-mode` a run launches (or is switched) with: plan mode
+/// over its access mode.
+fn permission_mode(request: &RunRequest) -> &'static str {
+    if request.plan {
+        "plan"
+    } else {
+        access_permission_mode(request)
+    }
+}
+
+/// How much a CLI permission mode holds back on its own, least first.
+fn strictness(mode: &str) -> u8 {
+    match mode {
+        "bypassPermissions" => 0,
+        "acceptEdits" => 1,
+        "default" => 2,
+        _ => 3, // plan
+    }
+}
+
+/// Claude's file-changing tools: auto-accept edits allows these unasked.
+const EDIT_TOOLS: [&str; 4] = ["Edit", "Write", "MultiEdit", "NotebookEdit"];
+
+/// What a `can_use_tool` request has to ask the person before it is
+/// allowed, in `access`; `None` allows it now. `ExitPlanMode` (the plan is
+/// ready) asks whether to start implementing it.
+fn approval_question(
+    tool: &str,
+    display_name: Option<&str>,
+    description: Option<&str>,
+    input: &Value,
+    access: AccessMode,
+) -> Option<UserInputQuestion> {
+    if tool == "ExitPlanMode" {
+        return (!access.is_full_access()).then(|| {
+            approval::question(
+                "Approve plan",
+                "Claude wants to start implementing its plan. Allow it?",
+            )
+        });
+    }
+    let edit = EDIT_TOOLS.contains(&tool);
+    let action = if edit { Action::Edit } else { Action::Other };
+    if approval::allowed_without_asking(access, action) {
+        return None;
+    }
+    let field = |key: &str| input.get(key).and_then(Value::as_str);
+    Some(if tool == "Bash" {
+        approval::command("Claude", field("command").unwrap_or_default())
+    } else if edit {
+        let paths: Vec<&str> = field("file_path")
+            .or_else(|| field("notebook_path"))
+            .into_iter()
+            .collect();
+        approval::edit("Claude", &paths)
+    } else {
+        let name = display_name
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or(tool);
+        approval::tool("Claude", name, description)
+    })
+}
+
+/// Whether `tool` belongs to the MCP server the host injected into this run.
+/// The host governs those calls itself, so asking here would ask twice, as
+/// `default_tools_approval_mode` avoids for Codex.
+fn is_injected_tool(config: &RunRequest, tool: &str) -> bool {
+    config.mcp.as_ref().is_some_and(|mcp| {
+        tool.strip_prefix("mcp__")
+            .and_then(|rest| rest.strip_prefix(mcp.name.as_str()))
+            .is_some_and(|rest| rest.starts_with("__"))
+    })
+}
+
+/// What a refused approval tells the agent.
+const APPROVAL_DENIED: &str = "The user did not allow this.";
 
 /// The Claude Code harness. Construct with [`ClaudeHarness::new`]; tests point
 /// it at a fake CLI with [`ClaudeHarness::with_executable`].
@@ -239,17 +348,16 @@ impl ClaudeHarness {
         if let Some(effort) = to_effort(request.reasoning, request.model.as_deref()) {
             args.extend(["--effort".into(), effort.into()]);
         }
+        args.extend(["--permission-mode".into(), permission_mode(request).into()]);
         if request.auto_approve {
-            args.extend(
-                [
-                    "--permission-mode",
-                    "bypassPermissions",
-                    "--dangerously-skip-permissions",
-                ]
-                .map(str::to_owned),
-            );
-        } else {
-            args.extend(["--permission-mode".into(), "default".into()]);
+            // Full access. In plan mode the bypass is only made available —
+            // the skip flag itself overrides `--permission-mode plan` — so
+            // approving the plan can switch to it in place.
+            args.push(if request.plan {
+                "--allow-dangerously-skip-permissions".into()
+            } else {
+                "--dangerously-skip-permissions".into()
+            });
         }
         let mut settings = serde_json::Map::new();
         if option_is_on(&request.model_options, "fastMode") {
@@ -459,16 +567,33 @@ impl Harness for ClaudeHarness {
     fn stops_turn_in_place(&self) -> bool {
         true
     }
-    /// Same launch arguments and cwd. The CLI ignores the sandbox level, and
-    /// option spellings that launch the same flags are the same runtime.
+    /// Same launch arguments, cwd and access. The CLI ignores the sandbox
+    /// level, and option spellings that launch the same flags are the same
+    /// runtime; supervised and full access without `auto_approve` launch
+    /// alike but answer tool calls differently.
     fn same_runtime(&self, live: &RunRequest, next: &RunRequest) -> bool {
-        live.cwd == next.cwd && Self::launch_args(live) == Self::launch_args(next)
+        live.cwd == next.cwd
+            && Self::launch_args(live) == Self::launch_args(next)
+            && access(live) == access(next)
     }
-    /// Model, context window, effort, fast mode, thinking and ultracode all
-    /// change on the live process (`set_model`, `apply_flag_settings`). Only
-    /// the directory and the permission mode it launched with need a new one.
+    /// Model, context window, effort, fast mode, thinking, ultracode, the
+    /// access mode and plan mode all change on the live process
+    /// (`set_model`, `apply_flag_settings`, `set_permission_mode`). The
+    /// directory and `auto_approve` need a new one — the CLI switches to
+    /// `bypassPermissions` only if it launched able to — and so does a
+    /// stricter permission mode: the prompt follows the switch on stdin, so
+    /// a switch the CLI refused would run it with less asked than chosen.
     fn reconfigures_in_place(&self, live: &RunRequest, next: &RunRequest) -> bool {
-        live.cwd == next.cwd && live.auto_approve == next.auto_approve
+        live.cwd == next.cwd
+            && live.auto_approve == next.auto_approve
+            && strictness(permission_mode(next)) <= strictness(permission_mode(live))
+    }
+    fn access_modes(&self) -> &[AccessMode] {
+        &AccessMode::ALL
+    }
+    /// The CLI's own plan mode; approving `ExitPlanMode` ends it.
+    fn supports_plan(&self) -> bool {
+        true
     }
 
     /// Credential and executable identity scopes both initialize and catalog caches.
@@ -572,6 +697,9 @@ impl Harness for ClaudeHarness {
         request.mcp = None;
         request.model_options.clear();
         request.auto_approve = false;
+        // Its tools are off and denied: the chat's modes do not apply.
+        request.access = AccessMode::default();
+        request.plan = false;
         self.run_with_mode(request, controls, true).await
     }
 }
@@ -838,6 +966,7 @@ async fn run_session(session: Session) {
 
     let mut pending_steers = std::collections::VecDeque::new();
     let mut reconfigures = 0u64;
+    let mut mode_switches = 0u64;
     // Top-level tool calls in flight: a steer must not abort them (see
     // `wire::steer_message_line`).
     let mut open_tools = std::collections::HashSet::new();
@@ -912,14 +1041,7 @@ async fn run_session(session: Session) {
                         turn.set_background(system.tasks.as_ref().map_or(0, Vec::len));
                     }
                     if let Frame::ControlRequest(req) = frame {
-                        if title_only {
-                            let line = control_response_line(&req.request_id, serde_json::json!({
-                                "behavior": "deny", "message": "Tools are disabled for title generation"
-                            }));
-                            let _ = stdin_tx.send(StdinMsg::Line(line));
-                        } else {
-                            handle_control_request(req, &request_input, &stdin_tx);
-                        }
+                        handle_control_request(req, title_only, &config, &request_input, &stdin_tx);
                         continue;
                     }
                     // Only the CLI confirms that a prompt joined its
@@ -1059,8 +1181,10 @@ async fn run_session(session: Session) {
                     active_since_stop = true;
                     // A changed configuration applies before the prompt, on
                     // the same stdin the CLI reads in order.
+                    let mut switch_mode = false;
                     if let Some(next) = msg.config {
                         reconfigures += 1;
+                        switch_mode |= permission_mode(&next) != permission_mode(&config);
                         if model_arg(&next) != model_arg(&config) {
                             let line = wire::set_model_request_line(
                                 &format!("zeron_model_{reconfigures}"),
@@ -1076,6 +1200,12 @@ async fn run_session(session: Session) {
                             if stdin_tx.send(StdinMsg::Line(line)).is_err() { break 'main; }
                         }
                         config = *next;
+                    }
+                    if switch_mode {
+                        mode_switches += 1;
+                        let id = format!("zeron_mode_{mode_switches}");
+                        let line = wire::set_permission_mode_line(&id, permission_mode(&config));
+                        if stdin_tx.send(StdinMsg::Line(line)).is_err() { break 'main; }
                     }
                     let id = uuid::Uuid::new_v4().to_string();
                     let images = load_image_blocks(&msg.attachments).await;
@@ -1323,15 +1453,18 @@ type RequestInputFn = Box<
         + Sync,
 >;
 
-/// Serve one `can_use_tool` control request. Every tool is auto-approved
-/// (unattended parity — the CLI still blocks until SOME response arrives, so
-/// every request must be answered); `AskUserQuestion` is intercepted —
+/// Serve one `can_use_tool` control request (the CLI blocks until SOME
+/// response arrives, so every request must be answered). What `config`'s
+/// access mode covers is allowed at once; anything else asks the person
+/// first (see [`approval_question`]), in a subtask so the frame loop keeps
+/// flowing, and only a yes allows it. `AskUserQuestion` is intercepted —
 /// surface the questions through the engine's input bridge (which owns the
-/// `InputRequested`/`InputResolved` lifecycle), wait for the user's answers
-/// (in a subtask so the frame loop keeps flowing), and hand them back keyed
-/// by question text, as the tool expects.
+/// `InputRequested`/`InputResolved` lifecycle), wait for the user's answers,
+/// and hand them back keyed by question text, as the tool expects.
 fn handle_control_request(
     req: ControlRequestFrame,
+    title_only: bool,
+    config: &RunRequest,
     request_input: &Arc<RequestInputFn>,
     stdin_tx: &mpsc::UnboundedSender<StdinMsg>,
 ) {
@@ -1342,9 +1475,60 @@ fn handle_control_request(
         );
         return;
     }
-    if req.request.tool_name != "AskUserQuestion" {
-        let line = control_response_line(&req.request_id, allow_response(req.request.input));
+    if title_only {
+        let line = control_response_line(
+            &req.request_id,
+            serde_json::json!({
+                "behavior": "deny", "message": "Tools are disabled for title generation"
+            }),
+        );
         let _ = stdin_tx.send(StdinMsg::Line(line));
+        return;
+    }
+    if req.request.tool_name != "AskUserQuestion" {
+        let body = req.request;
+        // Approving the plan leaves plan mode for the run's access mode,
+        // not the CLI's `default`.
+        let allow = {
+            let after_plan = access_permission_mode(config);
+            let exit_plan = body.tool_name == "ExitPlanMode";
+            move |input: Value| {
+                if exit_plan {
+                    wire::exit_plan_response(input, after_plan)
+                } else {
+                    allow_response(input)
+                }
+            }
+        };
+        let question = if is_injected_tool(config, &body.tool_name) {
+            None
+        } else {
+            approval_question(
+                &body.tool_name,
+                body.display_name.as_deref(),
+                body.description.as_deref(),
+                &body.input,
+                access(config),
+            )
+        };
+        let Some(question) = question else {
+            let line = control_response_line(&req.request_id, allow(body.input));
+            let _ = stdin_tx.send(StdinMsg::Line(line));
+            return;
+        };
+        let answers = (request_input)(vec![question.clone()]);
+        let stdin_tx = stdin_tx.clone();
+        tokio::spawn(async move {
+            // A dropped sender or no answer is a refusal, like a no.
+            let answers = answers.await.unwrap_or_default();
+            let response = if approval::approved(&question, &answers) {
+                allow(body.input)
+            } else {
+                deny_response(APPROVAL_DENIED)
+            };
+            let line = control_response_line(&req.request_id, response);
+            let _ = stdin_tx.send(StdinMsg::Line(line));
+        });
         return;
     }
     let request_input = Arc::clone(request_input);
@@ -1481,6 +1665,203 @@ mod tests {
         assert_eq!(updated["answers"]["Pick one"], json!("B"));
         // Original input is preserved alongside the answers.
         assert!(updated["questions"].is_array());
+    }
+}
+
+#[cfg(test)]
+mod access_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn request(access: AccessMode, auto_approve: bool, plan: bool) -> RunRequest {
+        RunRequest {
+            mcp: None,
+            prompt: "hi".into(),
+            harness: None,
+            model: None,
+            reasoning: None,
+            model_options: serde_json::Map::new(),
+            cwd: "/work".into(),
+            sandbox: zeron_proto::SandboxLevel::WorkspaceWrite,
+            auto_approve,
+            access,
+            plan,
+            attachments: Vec::new(),
+            worktree: None,
+            resume: None,
+        }
+    }
+
+    /// The permission flags a request launches with.
+    fn permission_args(request: &RunRequest) -> Vec<String> {
+        let args = ClaudeHarness::launch_args(request);
+        let mut out = Vec::new();
+        let mut args = args.into_iter();
+        while let Some(arg) = args.next() {
+            if arg == "--permission-mode" {
+                out.push(arg);
+                out.extend(args.next());
+            } else if arg.contains("skip-permissions") {
+                out.push(arg);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn only_the_injected_servers_tools_skip_the_question() {
+        let mut config = request(AccessMode::Supervised, false, false);
+        assert!(!is_injected_tool(&config, "mcp__zot__remember"));
+        config.mcp = Some(zeron_proto::McpServer {
+            name: "zot".into(),
+            command: "zot".into(),
+            args: Vec::new(),
+            env: Default::default(),
+            exclusive: false,
+        });
+        assert!(is_injected_tool(&config, "mcp__zot__remember"));
+        assert!(!is_injected_tool(&config, "mcp__zotted__remember"));
+        assert!(!is_injected_tool(&config, "mcp__linear__search"));
+        assert!(!is_injected_tool(&config, "Bash"));
+    }
+
+    #[test]
+    fn modes_launch_with_their_permission_mode() {
+        use AccessMode::*;
+        let cases: [(AccessMode, bool, bool, &[&str]); 8] = [
+            // Full access launches exactly as before modes.
+            (
+                FullAccess,
+                true,
+                false,
+                &[
+                    "--permission-mode",
+                    "bypassPermissions",
+                    "--dangerously-skip-permissions",
+                ],
+            ),
+            (FullAccess, false, false, &["--permission-mode", "default"]),
+            // `auto_approve` still means full access.
+            (
+                Supervised,
+                true,
+                false,
+                &[
+                    "--permission-mode",
+                    "bypassPermissions",
+                    "--dangerously-skip-permissions",
+                ],
+            ),
+            (
+                AutoAcceptEdits,
+                false,
+                false,
+                &["--permission-mode", "acceptEdits"],
+            ),
+            (Supervised, false, false, &["--permission-mode", "default"]),
+            // Plan mode wins; full access keeps the bypass for afterwards
+            // without the flag that would override plan mode.
+            (
+                FullAccess,
+                true,
+                true,
+                &[
+                    "--permission-mode",
+                    "plan",
+                    "--allow-dangerously-skip-permissions",
+                ],
+            ),
+            (AutoAcceptEdits, false, true, &["--permission-mode", "plan"]),
+            (Supervised, false, true, &["--permission-mode", "plan"]),
+        ];
+        for (access, auto_approve, plan, expected) in cases {
+            assert_eq!(
+                permission_args(&request(access, auto_approve, plan)),
+                expected,
+                "{access:?} auto_approve={auto_approve} plan={plan}"
+            );
+        }
+        assert_eq!(
+            access_permission_mode(&request(AutoAcceptEdits, false, true)),
+            "acceptEdits"
+        );
+    }
+
+    #[test]
+    fn mode_changes_reconfigure_the_live_process() {
+        use AccessMode::*;
+        let harness = ClaudeHarness::new();
+        let full = request(FullAccess, false, false);
+        let supervised = request(Supervised, false, false);
+        // Same flags, different answers: not the same runtime as is.
+        assert!(!harness.same_runtime(&full, &supervised));
+        assert!(harness.reconfigures_in_place(&full, &supervised));
+        let planning = request(Supervised, false, true);
+        assert!(!harness.same_runtime(&supervised, &planning));
+        assert!(harness.reconfigures_in_place(&planning, &supervised));
+        // A stricter CLI mode relaunches: a refused switch must not leave
+        // the next prompt running with less asked.
+        assert!(!harness.reconfigures_in_place(&supervised, &planning));
+        let auto_edits = request(AutoAcceptEdits, false, false);
+        assert!(harness.reconfigures_in_place(&supervised, &auto_edits));
+        assert!(!harness.reconfigures_in_place(&auto_edits, &supervised));
+        let auto_planning = request(FullAccess, true, true);
+        let auto = request(FullAccess, true, false);
+        assert!(harness.reconfigures_in_place(&auto_planning, &auto));
+        // Bypass is only reachable on a process launched for it.
+        assert!(!harness.reconfigures_in_place(&full, &auto));
+        // Under `auto_approve` the mode changes nothing.
+        assert!(harness.same_runtime(&auto, &request(Supervised, true, false)));
+        assert_eq!(harness.access_modes(), &AccessMode::ALL);
+        assert!(harness.supports_plan());
+    }
+
+    #[test]
+    fn tool_calls_ask_what_the_mode_does_not_cover() {
+        use AccessMode::*;
+        let bash = json!({"command": "cargo test", "description": "Run tests"});
+        let edit = json!({"file_path": "/work/src/lib.rs", "old_string": "a"});
+        let notebook = json!({"notebook_path": "/work/a.ipynb"});
+        let ask = |tool: &str, input: &Value, access: AccessMode| {
+            approval_question(tool, None, None, input, access).map(|q| q.question)
+        };
+        for tool in ["Bash", "Edit", "WebFetch", "ExitPlanMode", "mcp__x__y"] {
+            assert_eq!(ask(tool, &bash, FullAccess), None, "{tool}");
+        }
+        for tool in EDIT_TOOLS {
+            assert_eq!(ask(tool, &edit, AutoAcceptEdits), None, "{tool}");
+        }
+        assert_eq!(
+            ask("Bash", &bash, AutoAcceptEdits).as_deref(),
+            Some("Claude wants to run `cargo test`. Allow it?")
+        );
+        assert_eq!(
+            ask("Write", &edit, Supervised).as_deref(),
+            Some("Claude wants to modify /work/src/lib.rs. Allow it?")
+        );
+        assert_eq!(
+            ask("NotebookEdit", &notebook, Supervised).as_deref(),
+            Some("Claude wants to modify /work/a.ipynb. Allow it?")
+        );
+        let mcp = approval_question(
+            "mcp__linear__search",
+            Some("search (linear)"),
+            Some("Find the bug"),
+            &json!({}),
+            Supervised,
+        )
+        .unwrap();
+        assert_eq!(mcp.header, "Approve tool");
+        assert_eq!(
+            mcp.question,
+            "Claude wants to use search (linear) (Find the bug). Allow it?"
+        );
+        assert_eq!(
+            ask("ExitPlanMode", &json!({"plan": "p"}), AutoAcceptEdits).as_deref(),
+            Some("Claude wants to start implementing its plan. Allow it?")
+        );
+        let plan = approval_question("ExitPlanMode", None, None, &json!({}), Supervised).unwrap();
+        assert_eq!(plan.options, vec![approval::ALLOW, approval::DENY]);
     }
 }
 

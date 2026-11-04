@@ -209,6 +209,8 @@ impl TitleGenerator {
                 cwd: scratch.path().to_string_lossy().into_owned(),
                 sandbox: SandboxLevel::ReadOnly,
                 auto_approve: false,
+                access: Default::default(),
+                plan: false,
                 attachments: Vec::new(),
                 resume: None,
                 worktree: None,

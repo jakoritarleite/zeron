@@ -239,6 +239,12 @@ pub(crate) struct ControlRequestBody {
     pub subtype: String,
     #[serde(default)]
     pub tool_name: String,
+    /// `can_use_tool`: the tool's name as shown to people (an MCP tool's
+    /// own), and what the model says the call is for.
+    #[serde(default)]
+    pub display_name: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
     #[serde(default)]
     pub input: Value,
 }
@@ -399,6 +405,18 @@ pub(crate) fn apply_flag_settings_line(request_id: &str, settings: Value) -> Str
     .to_string()
 }
 
+/// Switch the live process's permission mode. `bypassPermissions` only
+/// works on a process launched with one of the skip-permissions flags
+/// (verified live against 2.1.311).
+pub(crate) fn set_permission_mode_line(request_id: &str, mode: &str) -> String {
+    json!({
+        "type": "control_request",
+        "request_id": request_id,
+        "request": { "subtype": "set_permission_mode", "mode": mode },
+    })
+    .to_string()
+}
+
 /// Stop the in-flight turn only. `cancel_queued` drops steers the CLI has
 /// queued but not yet consumed: a stopped turn never continues into them.
 pub(crate) fn stop_turn_request_line(request_id: &str) -> String {
@@ -426,6 +444,21 @@ pub(crate) fn control_response_line(request_id: &str, response: Value) -> String
 /// `can_use_tool` allow payload with the (possibly updated) tool input.
 pub(crate) fn allow_response(updated_input: Value) -> Value {
     json!({ "behavior": "allow", "updatedInput": updated_input })
+}
+
+/// `can_use_tool` allow for `ExitPlanMode` that leaves plan mode for `mode`.
+/// Without it the CLI drops to `default` (verified live against 2.1.311).
+pub(crate) fn exit_plan_response(updated_input: Value, mode: &str) -> Value {
+    json!({
+        "behavior": "allow",
+        "updatedInput": updated_input,
+        "updatedPermissions": [{ "type": "setMode", "mode": mode, "destination": "session" }],
+    })
+}
+
+/// `can_use_tool` deny payload: the model reads `message` as the result.
+pub(crate) fn deny_response(message: &str) -> Value {
+    json!({ "behavior": "deny", "message": message })
 }
 
 /// Client→CLI interrupt control request.

@@ -5908,6 +5908,8 @@ impl DocHost {
                 .map(|c| c.sandbox)
                 .unwrap_or(zeron_proto::SandboxLevel::WorkspaceWrite),
             auto_approve: false,
+            access: Default::default(),
+            plan: false,
             attachments: Vec::new(),
             resume: None,
             worktree: None,

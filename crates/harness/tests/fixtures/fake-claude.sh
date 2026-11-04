@@ -300,6 +300,61 @@ case "$first" in
   emit '{"type":"result","subtype":"success","result":"same","errors":[],"usage":{"input_tokens":1,"output_tokens":1},"session_id":"sess-rc"}'
   ;;
 
+*scenario:approvals*)
+  # One tool call of each kind through the permission channel; the result
+  # says the launch's permission flags and how each call was answered.
+  mode=none
+  skip=none
+  prev=
+  for arg in "$@"; do
+    [ "$prev" = "--permission-mode" ] && mode=$arg
+    case "$arg" in *skip-permissions) skip=$arg ;; esac
+    prev=$arg
+  done
+  emit "{\"type\":\"system\",\"subtype\":\"init\",\"model\":\"claude-fable-5\",\"tools\":[],\"cwd\":\"/tmp\",\"session_id\":\"sess-ap\",\"permissionMode\":\"$mode\"}"
+  answer() {
+    read -r resp || exit 1
+    case "$resp" in
+    *"\"request_id\":\"$1\""*'"behavior":"allow"'*'"mode":"'*)
+      printf 'allow:%s' "$(printf '%s\n' "$resp" | sed 's/.*"mode":"\([^"]*\)".*/\1/')"
+      ;;
+    *"\"request_id\":\"$1\""*'"behavior":"allow"'*) printf allow ;;
+    *"\"request_id\":\"$1\""*'"behavior":"deny"'*) printf deny ;;
+    *) exit 1 ;;
+    esac
+  }
+  emit '{"type":"control_request","request_id":"cr-bash","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"rm -rf build"}}}'
+  bash=$(answer cr-bash) || exit 1
+  emit '{"type":"control_request","request_id":"cr-edit","request":{"subtype":"can_use_tool","tool_name":"Edit","input":{"file_path":"/tmp/a.rs","old_string":"a","new_string":"b"}}}'
+  edit=$(answer cr-edit) || exit 1
+  emit '{"type":"control_request","request_id":"cr-plan","request":{"subtype":"can_use_tool","tool_name":"ExitPlanMode","input":{"plan":"Do it."}}}'
+  plan=$(answer cr-plan) || exit 1
+  emit "{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"$mode $skip bash=$bash edit=$edit plan=$plan\",\"errors\":[],\"usage\":{\"input_tokens\":1,\"output_tokens\":1},\"session_id\":\"sess-ap\"}"
+  ;;
+
+*scenario:mode-switch*)
+  # A changed access mode switches with `set_permission_mode` on the live
+  # process, as 2.1.311 does it.
+  emit '{"type":"system","subtype":"init","model":"claude-fable-5","tools":[],"cwd":"/tmp","session_id":"sess-ms","permissionMode":"default"}'
+  emit '{"type":"result","subtype":"success","result":"first","errors":[],"usage":{"input_tokens":1,"output_tokens":1},"session_id":"sess-ms"}'
+  read -r switch || exit 1
+  case "$switch" in *'"subtype":"set_permission_mode"'*) ;; *) exit 24 ;; esac
+  case "$switch" in *'"mode":"acceptEdits"'*) ;; *) exit 24 ;; esac
+  id=$(printf '%s\n' "$switch" | sed 's/.*"request_id":"\([^"]*\)".*/\1/')
+  emit "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"$id\",\"response\":{\"mode\":\"acceptEdits\"}}}"
+  emit '{"type":"system","subtype":"status","status":null,"permissionMode":"acceptEdits","session_id":"sess-ms"}'
+  read -r prompt || exit 1
+  case "$prompt" in *'accept edits'*) ;; *) exit 25 ;; esac
+  emit "$prompt"
+  # The new mode answers the next tool call: a command is asked (and the
+  # test says no).
+  emit '{"type":"control_request","request_id":"cr-bash","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"}}}'
+  read -r resp || exit 1
+  case "$resp" in *'"request_id":"cr-bash"'*'"behavior":"deny"'*) ;; *) exit 26 ;; esac
+  emit '{"type":"result","subtype":"success","result":"accepting","errors":[],"usage":{"input_tokens":1,"output_tokens":1},"session_id":"sess-ms"}'
+  read -r _ || exit 0
+  ;;
+
 *scenario:resume-killed-tasks*)
   # Captured live on 2.1.286: `--resume` of a session whose background tasks
   # died with its previous process. The CLI settles them with two empty

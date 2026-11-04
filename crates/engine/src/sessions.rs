@@ -1263,6 +1263,8 @@ impl SessionsEngine {
                             cwd,
                             sandbox: zeron_proto::SandboxLevel::WorkspaceWrite,
                             auto_approve: false,
+                            access: Default::default(),
+                            plan: false,
                             attachments: Vec::new(),
                             resume: None,
                             worktree: None,
