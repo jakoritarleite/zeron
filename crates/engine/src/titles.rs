@@ -214,6 +214,7 @@ impl TitleGenerator {
                 attachments: Vec::new(),
                 resume: None,
                 worktree: None,
+                system: None,
             };
             match tokio::time::timeout(
                 std::time::Duration::from_secs(30),
@@ -381,9 +382,12 @@ mod tests {
             cwd: String::new(),
             sandbox: SandboxLevel::ReadOnly,
             auto_approve: false,
+            access: Default::default(),
+            plan: false,
             resume: None,
             attachments: vec![],
             worktree: None,
+            system: None,
         };
         let result = collect_text(&harness, request, None).await;
         assert!(

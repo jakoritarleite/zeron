@@ -1370,9 +1370,12 @@ impl Tools {
                         .map(|c| c.sandbox)
                         .unwrap_or(SandboxLevel::WorkspaceWrite),
                     auto_approve: false,
+                    access: Default::default(),
+                    plan: false,
                     resume: None,
                     attachments: Vec::new(),
                     worktree: None,
+                    system: None,
                 };
                 self.zeron
                     .queue_command(

@@ -1268,6 +1268,7 @@ impl SessionsEngine {
                             attachments: Vec::new(),
                             resume: None,
                             worktree: None,
+                            system: None,
                         })
                     });
                 let Some(mut request) = request else {
@@ -3761,9 +3762,12 @@ mod tests {
             cwd: "/tmp".into(),
             sandbox: SandboxLevel::WorkspaceWrite,
             auto_approve: true,
+            access: Default::default(),
+            plan: false,
             resume: None,
             attachments: Vec::new(),
             worktree: None,
+            system: None,
         }
     }
 

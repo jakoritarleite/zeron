@@ -167,9 +167,12 @@ async fn fork_is_frozen_durable_idempotent_and_has_an_independent_provider_sessi
                 cwd: "/tmp".into(),
                 sandbox: SandboxLevel::WorkspaceWrite,
                 auto_approve: true,
+                access: Default::default(),
+                plan: false,
                 resume: None,
                 attachments: vec![],
                 worktree: None,
+                system: None,
             },
             Some("side-user".into()),
         )
@@ -416,9 +419,12 @@ async fn side_turn(
                 cwd: "/tmp".into(),
                 sandbox: SandboxLevel::WorkspaceWrite,
                 auto_approve: true,
+                access: Default::default(),
+                plan: false,
                 resume,
                 attachments: vec![],
                 worktree: None,
+                system: None,
             },
             Some(message_id.into()),
         )
@@ -624,9 +630,12 @@ async fn warm_side_chat_sends_owed_fork_history_once() {
         cwd: "/tmp".into(),
         sandbox: SandboxLevel::WorkspaceWrite,
         auto_approve: true,
+        access: Default::default(),
+        plan: false,
         resume: None,
         attachments: vec![],
         worktree: None,
+        system: None,
     };
     let settle = |count: usize| {
         let seen = seen.clone();
@@ -809,9 +818,12 @@ async fn orphaned_history_steer_still_owes_the_history() {
         cwd: "/tmp".into(),
         sandbox: SandboxLevel::WorkspaceWrite,
         auto_approve: true,
+        access: Default::default(),
+        plan: false,
         resume: None,
         attachments: vec![],
         worktree: None,
+        system: None,
     };
     core.sessions
         .dispatch(

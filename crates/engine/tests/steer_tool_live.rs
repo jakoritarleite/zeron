@@ -154,9 +154,12 @@ async fn steering_never_aborts_a_running_tool() {
                     cwd: cwd.clone(),
                     sandbox: SandboxLevel::DangerFullAccess,
                     auto_approve: true,
+                    access: Default::default(),
+                    plan: false,
                     attachments: vec![],
                     worktree: None,
                     resume: None,
+                    system: None,
                 },
             },
         )

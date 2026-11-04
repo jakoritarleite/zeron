@@ -43,8 +43,11 @@ async fn turn(
         cwd: cwd.into(),
         sandbox: SandboxLevel::DangerFullAccess,
         auto_approve: true,
+        access: Default::default(),
+        plan: false,
         attachments: vec![],
         worktree: None,
+        system: None,
         resume: session.clone(),
     };
     let mut stream = harness
@@ -166,8 +169,11 @@ async fn parked(harness: &CursorHarness, count: usize) {
         cwd: workspace.path().to_str().unwrap().into(),
         sandbox: SandboxLevel::DangerFullAccess,
         auto_approve: true,
+        access: Default::default(),
+        plan: false,
         attachments: vec![],
         worktree: None,
+        system: None,
         resume: None,
     };
     let mut stream = harness.run(request, controls).await.unwrap();
@@ -283,8 +289,11 @@ async fn burst(harness: &CursorHarness, count: usize, cancel: bool) {
         cwd: workspace.path().to_str().unwrap().into(),
         sandbox: SandboxLevel::DangerFullAccess,
         auto_approve: true,
+        access: Default::default(),
+        plan: false,
         attachments: vec![],
         worktree: None,
+        system: None,
         resume: seed,
     };
     let mut stream = harness.run(request, controls).await.unwrap();
@@ -421,8 +430,11 @@ async fn history(harness: &CursorHarness, count: usize) {
         cwd: workspace.path().to_str().unwrap().into(),
         sandbox: SandboxLevel::DangerFullAccess,
         auto_approve: true,
+        access: Default::default(),
+        plan: false,
         attachments: vec![],
         worktree: None,
+        system: None,
         resume: None,
     };
     let mut stream = harness.run(request, controls).await.unwrap();

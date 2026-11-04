@@ -258,6 +258,10 @@ pub struct ModelOptionChoice {
 #[serde(rename_all = "camelCase")]
 pub struct RunRequest {
     pub prompt: String,
+    /// Instructions the agent keeps for the whole session. A driver that cannot
+    /// carry them ignores this field, so the host decides per harness.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system: Option<String>,
     /// The harness picked at send time. Rides the command plane so
     /// claim-on-first-command (chat row still in flight on the registry
     /// channel) dispatches — and records — the picked harness instead of the

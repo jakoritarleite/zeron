@@ -348,6 +348,10 @@ impl ClaudeHarness {
         if let Some(effort) = to_effort(request.reasoning, request.model.as_deref()) {
             args.extend(["--effort".into(), effort.into()]);
         }
+        if let Some(system) = request.system.as_deref().filter(|text| !text.is_empty()) {
+            args.push("--append-system-prompt".into());
+            args.push(system.into());
+        }
         args.extend(["--permission-mode".into(), permission_mode(request).into()]);
         if request.auto_approve {
             // Full access. In plan mode the bypass is only made available —
@@ -586,6 +590,7 @@ impl Harness for ClaudeHarness {
     fn reconfigures_in_place(&self, live: &RunRequest, next: &RunRequest) -> bool {
         live.cwd == next.cwd
             && live.auto_approve == next.auto_approve
+            && live.system == next.system
             && strictness(permission_mode(next)) <= strictness(permission_mode(live))
     }
     fn access_modes(&self) -> &[AccessMode] {
@@ -700,6 +705,7 @@ impl Harness for ClaudeHarness {
         // Its tools are off and denied: the chat's modes do not apply.
         request.access = AccessMode::default();
         request.plan = false;
+        request.system = None;
         self.run_with_mode(request, controls, true).await
     }
 }
@@ -1677,6 +1683,7 @@ mod access_tests {
         RunRequest {
             mcp: None,
             prompt: "hi".into(),
+            system: None,
             harness: None,
             model: None,
             reasoning: None,
@@ -1785,6 +1792,40 @@ mod access_tests {
             access_permission_mode(&request(AutoAcceptEdits, false, true)),
             "acceptEdits"
         );
+    }
+
+    #[test]
+    fn system_prompt_appends_only_when_present() {
+        let mut req = request(AccessMode::FullAccess, false, false);
+        req.system = Some("Be terse.".into());
+        let args = ClaudeHarness::launch_args(&req);
+        let at = args
+            .iter()
+            .position(|arg| arg == "--append-system-prompt")
+            .expect("system prompt flag");
+        assert_eq!(args[at + 1], "Be terse.");
+        // A resumed session launches the same way.
+        req.resume = Some("session-1".into());
+        assert!(ClaudeHarness::launch_args(&req).contains(&"--append-system-prompt".to_owned()));
+        req.system = None;
+        assert!(
+            !ClaudeHarness::launch_args(&req)
+                .iter()
+                .any(|arg| arg == "--append-system-prompt")
+        );
+        req.system = Some(String::new());
+        assert!(
+            !ClaudeHarness::launch_args(&req)
+                .iter()
+                .any(|arg| arg == "--append-system-prompt")
+        );
+
+        let harness = ClaudeHarness::new();
+        let live = request(AccessMode::FullAccess, false, false);
+        let mut changed = live.clone();
+        changed.system = Some("Be terse.".into());
+        assert!(!harness.same_runtime(&live, &changed));
+        assert!(!harness.reconfigures_in_place(&live, &changed));
     }
 
     #[test]

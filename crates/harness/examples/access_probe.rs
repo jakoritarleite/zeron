@@ -83,6 +83,7 @@ async fn turn(
         attachments: Vec::new(),
         worktree: None,
         mcp,
+        system: None,
     };
     let mut stream = ClaudeHarness::new().run(request, controls).await?;
     while let Some(event) = stream.next().await {

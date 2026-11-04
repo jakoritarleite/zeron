@@ -709,6 +709,7 @@ impl Harness for CodexHarness {
             && service_tier(live) == service_tier(next)
             && run_access(live) == run_access(next)
             && live.plan == next.plan
+            && live.system == next.system
     }
     /// `turn/start` carries model, effort, service tier, approval policy,
     /// sandbox and collaboration mode, and each sticks for later turns — so
@@ -717,6 +718,7 @@ impl Harness for CodexHarness {
     /// expressed that way (an omitted parameter keeps the previous value).
     fn reconfigures_in_place(&self, live: &RunRequest, next: &RunRequest) -> bool {
         live.cwd == next.cwd
+            && live.system == next.system
             && (next.model.is_some() || live.model.is_none())
             && (to_effort(next.reasoning).is_some() || to_effort(live.reasoning).is_none())
             && (service_tier(next).is_some() || service_tier(live).is_none())
@@ -1179,6 +1181,13 @@ async fn run_session(session: Session) {
                     "features.memories": false
                 }),
             );
+        }
+        if let Some(system) = request.system.as_deref() {
+            let instructions = match p.get("developerInstructions").and_then(Value::as_str) {
+                Some(existing) => format!("{system}\n\n{existing}"),
+                None => system.to_owned(),
+            };
+            p.insert("developerInstructions".into(), Value::String(instructions));
         }
         p.insert("cwd".into(), Value::String(request.cwd.clone()));
         if let Some(mcp) = request.mcp.as_ref().filter(|_| !title_only) {
@@ -2431,6 +2440,7 @@ mod tests {
             attachments: Vec::new(),
             worktree: None,
             resume: None,
+            system: None,
         }
     }
 
@@ -2504,6 +2514,10 @@ mod tests {
         let mut moved = run_request(AccessMode::Supervised, false);
         moved.cwd = "/elsewhere".into();
         assert!(!harness.reconfigures_in_place(&live, &moved));
+        let mut system = run_request(AccessMode::FullAccess, false);
+        system.system = Some("Be terse.".into());
+        assert!(!harness.same_runtime(&live, &system));
+        assert!(!harness.reconfigures_in_place(&live, &system));
         assert_eq!(harness.access_modes(), &AccessMode::ALL);
         assert!(harness.supports_plan());
     }

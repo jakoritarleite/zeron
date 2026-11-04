@@ -1071,6 +1071,7 @@ impl SessionHandle {
                     attachments: refs.clone(),
                     worktree: request.worktree.clone(),
                     mcp: None,
+                    system: None,
                 };
                 self.core.queue_command(
                     &device_id,

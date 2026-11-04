@@ -95,6 +95,7 @@ fn request(prompt: &str) -> RunRequest {
     RunRequest {
         mcp: None,
         prompt: prompt.into(),
+        system: None,
         harness: None,
         model: Some("gpt-5.6-sol".into()),
         reasoning: Some(ReasoningLevel::Ultra),
@@ -354,6 +355,24 @@ async fn happy_path_maps_deltas_items_usage_and_done() {
             error: None,
             session_id: Some("th-1".into()),
         })
+    );
+}
+
+#[tokio::test]
+async fn system_prompt_rides_thread_start_as_developer_instructions() {
+    let (controls, _steer, _token) = controls("Yes");
+    let mut req = request("scenario:system-prompt");
+    req.system = Some("Keep replies terse.".into());
+    let events = run_to_end(&harness(), req, controls).await;
+    assert!(
+        matches!(
+            events.last(),
+            Some(AgentEvent::Done {
+                status: DoneStatus::Completed,
+                ..
+            })
+        ),
+        "{events:?}"
     );
 }
 
