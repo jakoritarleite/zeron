@@ -176,6 +176,8 @@ pub(crate) struct RateLimitInfo {
     pub status: String,
     #[serde(rename = "rateLimitType", default)]
     pub rate_limit_type: Option<String>,
+    #[serde(rename = "resetsAt", default)]
+    pub resets_at: Option<i64>,
     /// `allowed`/`allowed_warning` when the account may spend provisioned
     /// overage past a rejected window.
     #[serde(rename = "overageStatus", default)]

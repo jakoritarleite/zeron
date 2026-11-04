@@ -208,6 +208,9 @@ pub(crate) struct Normalizer {
     assistant_message_id: String,
     /// Last session id seen (init or result) — used for synthetic Dones.
     pub session_id: Option<String>,
+    /// One typed limit per turn: a blocking `rate_limit_event` and the
+    /// assistant-level `rate_limit` error can both describe the same turn.
+    usage_limited_shown: bool,
 }
 
 impl Normalizer {
@@ -220,6 +223,7 @@ impl Normalizer {
             agent_spawn_tools: std::collections::HashSet::new(),
             assistant_message_id: new_message_id(),
             session_id: None,
+            usage_limited_shown: false,
         }
     }
 
@@ -331,6 +335,19 @@ impl Normalizer {
     pub fn rotate_for_steer(&mut self) -> (String, String) {
         let prev = std::mem::replace(&mut self.assistant_message_id, new_message_id());
         (prev, self.assistant_message_id.clone())
+    }
+
+    /// Emit at most one typed usage limit per turn.
+    fn take_usage_limited(
+        &mut self,
+        window: Option<String>,
+        resets_at: Option<i64>,
+    ) -> Option<AgentEvent> {
+        if self.usage_limited_shown {
+            return None;
+        }
+        self.usage_limited_shown = true;
+        Some(AgentEvent::UsageLimited { window, resets_at })
     }
 
     /// Normalize one stdout frame into 0+ unified events. `interrupted` folds
@@ -470,7 +487,11 @@ impl Normalizer {
 
             Frame::Assistant(f) => {
                 if let Some(parent) = &f.parent_tool_use_id {
-                    let parent = self.agent_tool_spawns.get(parent).unwrap_or(parent);
+                    let parent = self
+                        .agent_tool_spawns
+                        .get(parent)
+                        .unwrap_or(parent)
+                        .to_owned();
                     // Subagent content, attributed. The 2.1.x wire streams NO
                     // tagged partial deltas (live-verified): a subagent's text
                     // arrives only as full text blocks on its tagged
@@ -481,13 +502,13 @@ impl Normalizer {
                         .blocks()
                         .filter_map(|b: ContentBlock| match b.kind.as_str() {
                             "text" if !b.text.is_empty() => Some(tag(
-                                parent,
+                                &parent,
                                 AgentEvent::TextDelta {
                                     text: format!("{}\n\n", b.text.trim_end()),
                                 },
                             )),
                             "tool_use" => Some(tag(
-                                parent,
+                                &parent,
                                 AgentEvent::ToolCall {
                                     id: b.id.clone(),
                                     call: decode_tool_use(&b.name, &b.input),
@@ -497,8 +518,13 @@ impl Normalizer {
                         })
                         .collect();
                     if let Some(code) = &f.error {
+                        if code == "rate_limit"
+                            && let Some(limited) = self.take_usage_limited(None, None)
+                        {
+                            out.push(tag(&parent, limited));
+                        }
                         out.push(tag(
-                            parent,
+                            &parent,
                             AgentEvent::Error {
                                 message: assistant_error_text(code),
                             },
@@ -591,6 +617,11 @@ impl Normalizer {
                 // carries a terse `error` code here — often with empty content
                 // and no `result` error — so surface it visibly.
                 if let Some(code) = &f.error {
+                    if code == "rate_limit"
+                        && let Some(limited) = self.take_usage_limited(None, None)
+                    {
+                        out.push(limited);
+                    }
                     out.push(AgentEvent::Error {
                         message: assistant_error_text(code),
                     });
@@ -663,14 +694,22 @@ impl Normalizer {
                 }
                 let window =
                     rate_window_label(f.rate_limit_info.rate_limit_type.as_deref().unwrap_or(""));
-                vec![AgentEvent::Error {
-                    message: format!(
-                        "Claude {window} limit reached — the turn was blocked. Try again after it resets."
-                    ),
-                }]
+                self.usage_limited_shown = true;
+                vec![
+                    AgentEvent::UsageLimited {
+                        window: f.rate_limit_info.rate_limit_type,
+                        resets_at: f.rate_limit_info.resets_at,
+                    },
+                    AgentEvent::Error {
+                        message: format!(
+                            "Claude {window} limit reached — the turn was blocked. Try again after it resets."
+                        ),
+                    },
+                ]
             }
 
             Frame::Result(f) => {
+                self.usage_limited_shown = false;
                 let model_usage = self
                     .last_model
                     .as_ref()
@@ -854,9 +893,28 @@ mod tests {
     #[test]
     fn a_rejected_window_carried_by_overage_is_not_an_error() {
         let blocked = normalize_one(
-            r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"five_hour","overageStatus":"rejected"}}"#,
+            r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1794099600,"rateLimitType":"five_hour","overageStatus":"rejected"}}"#,
         );
-        assert!(matches!(blocked.as_slice(), [AgentEvent::Error { .. }]));
+        assert!(
+            matches!(
+                blocked.as_slice(),
+                [
+                    AgentEvent::UsageLimited {
+                        window: Some(window),
+                        resets_at: Some(resets_at)
+                    },
+                    AgentEvent::Error { .. }
+                ] if window == "five_hour" && *resets_at == 1794099600
+            ),
+            "{blocked:?}"
+        );
+        // An allowed warning (the real frame's shape) never stops a turn.
+        assert!(
+            normalize_one(
+                r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","resetsAt":1794099600,"rateLimitType":"seven_day","utilization":0.96}}"#,
+            )
+            .is_empty()
+        );
         for overage in [
             r#""overageStatus":"allowed""#,
             r#""overageStatus":"allowed_warning""#,
@@ -867,6 +925,49 @@ mod tests {
             );
             assert!(normalize_one(&raw).is_empty(), "{overage}");
         }
+    }
+
+    #[test]
+    fn assistant_rate_limit_adds_no_second_typed_limit_in_the_same_turn() {
+        let mut norm = Normalizer::new();
+        let frame = crate::claude::wire::parse_frame(
+            r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1794099600,"rateLimitType":"seven_day"}}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            norm.normalize(frame, false).as_slice(),
+            [AgentEvent::UsageLimited { .. }, AgentEvent::Error { .. }]
+        ));
+        let frame = crate::claude::wire::parse_frame(
+            r#"{"type":"assistant","error":"rate_limit","message":{"content":[]}}"#,
+        )
+        .unwrap();
+        let events = norm.normalize(frame, false);
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, AgentEvent::UsageLimited { .. }))
+        );
+        assert!(events.iter().any(|e| matches!(e, AgentEvent::Error { .. })));
+        // A fresh turn starts with a fresh flag.
+        let frame =
+            crate::claude::wire::parse_frame(r#"{"type":"result","subtype":"success"}"#).unwrap();
+        norm.normalize(frame, false);
+        let frame = crate::claude::wire::parse_frame(
+            r#"{"type":"assistant","error":"rate_limit","message":{"content":[]}}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            norm.normalize(frame, false).as_slice(),
+            [
+                AgentEvent::UsageLimited {
+                    window: None,
+                    resets_at: None
+                },
+                AgentEvent::Error { .. },
+                AgentEvent::AssistantMessageCompleted { .. }
+            ]
+        ));
     }
 
     fn result_done(raw: &str) -> AgentEvent {

@@ -90,7 +90,7 @@ use crate::{Harness, HarnessError, RunControls};
 use catalog::{REASONING_LEVELS, sandbox_mode, sandbox_policy_value, static_models, to_effort};
 use normalize::{
     ChildRoute, Phase, ReasoningStream, delta_text, item_id, item_type, notification_thread_id,
-    route_child_notification, turn_error_message, turn_id, usage_event,
+    route_child_notification, turn_error_message, turn_id, turn_usage_limited, usage_event,
 };
 
 /// Locate the device's installed Codex CLI: `CODEX_EXECUTABLE`, then our own
@@ -1715,6 +1715,18 @@ async fn run_session(session: Session) {
                         } else {
                             DoneStatus::Completed
                         };
+                        if status == DoneStatus::Errored && turn_usage_limited(&params)
+                            && !send(
+                                &event_tx,
+                                AgentEvent::UsageLimited {
+                                    window: None,
+                                    resets_at: None,
+                                },
+                            )
+                            .await
+                        {
+                            break 'main;
+                        }
                         if status == DoneStatus::Interrupted
                             || params.pointer("/turn/status").and_then(Value::as_str) == Some("interrupted")
                         {
@@ -1794,6 +1806,16 @@ async fn run_session(session: Session) {
                         }
                         if interrupted {
                             done_after_interrupt = true;
+                        }
+                        if !interrupted && turn_usage_limited(&params) {
+                            let _ = send(
+                                &event_tx,
+                                AgentEvent::UsageLimited {
+                                    window: None,
+                                    resets_at: None,
+                                },
+                            )
+                            .await;
                         }
                         let _ = send(
                             &event_tx,

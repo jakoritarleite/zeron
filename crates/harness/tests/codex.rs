@@ -911,6 +911,38 @@ async fn turn_failed_maps_to_errored_done() {
 }
 
 #[tokio::test]
+async fn chatgpt_usage_limit_emits_usage_limited_before_errored_done() {
+    let (controls, _steer, _token) = controls("Yes");
+    let events = run_to_end(&harness(), request("scenario:usage-limit"), controls).await;
+    let limited = events
+        .iter()
+        .position(|e| {
+            matches!(
+                e,
+                AgentEvent::UsageLimited {
+                    window: None,
+                    resets_at: None
+                }
+            )
+        })
+        .unwrap_or_else(|| panic!("UsageLimited expected: {events:?}"));
+    assert_eq!(
+        events.last(),
+        Some(&AgentEvent::Done {
+            status: DoneStatus::Errored,
+            result: None,
+            error: Some("You have hit your ChatGPT usage limit".into()),
+            session_id: Some("th-1".into()),
+        })
+    );
+    assert_eq!(
+        limited,
+        events.len() - 2,
+        "UsageLimited before Done: {events:?}"
+    );
+}
+
+#[tokio::test]
 async fn resume_falls_back_to_fresh_thread() {
     let (controls, _steer, _token) = controls("Yes");
     let mut req = request("scenario:resumed");
@@ -1601,6 +1633,12 @@ async fn image_generation_fake_lifecycle_reaches_done_without_inline_payload() {
         )
         .await;
         assert!(events.iter().any(|e| matches!(e, AgentEvent::Done { .. })));
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, AgentEvent::UsageLimited { .. })),
+            "image-generation limits must not report a plan limit: {events:?}"
+        );
         let results: Vec<_> = events
             .iter()
             .filter(|e| {

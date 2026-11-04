@@ -704,6 +704,14 @@ pub enum AgentEvent {
         tokens: Option<u64>,
         window: Option<u64>,
     },
+    /// The plan's usage limit stopped this turn. `resets_at` is unix seconds,
+    /// when the provider said. Always followed by the existing `Error`, so a
+    /// host that ignores it still shows the failure.
+    #[serde(rename_all = "camelCase")]
+    UsageLimited {
+        window: Option<String>,
+        resets_at: Option<i64>,
+    },
     /// Kept as a harness passthrough (rate-limit probes); never persisted to docs.
     #[serde(rename_all = "camelCase")]
     Usage {

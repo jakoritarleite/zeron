@@ -601,6 +601,12 @@ case "$turnline" in
   exec sleep 30
   ;;
 
+*scenario:usage-limit*)
+  emit "{\"id\":$tid,\"result\":{\"turn\":{\"id\":\"t-1\"}}}"
+  emit '{"method":"turn/started","params":{"turn":{"id":"t-1"}}}'
+  emit '{"method":"turn/failed","params":{"turn":{"id":"t-1","error":{"message":"You have hit your ChatGPT usage limit","codexErrorInfo":"usageLimitExceeded"}}}}'
+  ;;
+
 *scenario:fail*)
   emit "{\"id\":$tid,\"result\":{\"turn\":{\"id\":\"t-1\"}}}"
   emit '{"method":"turn/started","params":{"turn":{"id":"t-1"}}}'

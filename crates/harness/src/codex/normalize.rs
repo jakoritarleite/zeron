@@ -122,6 +122,20 @@ pub(crate) fn turn_error_message(params: &Value) -> Option<String> {
         })
 }
 
+/// The plan's usage limit, not an image-generation limit, stopped this turn.
+/// `error.codexErrorInfo` names it as a bare string or as a keyed object.
+pub(crate) fn turn_usage_limited(params: &Value) -> bool {
+    let Some(info) = params.pointer("/turn/error/codexErrorInfo") else {
+        return false;
+    };
+    matches!(
+        info.as_str(),
+        Some("usageLimitExceeded" | "usage_limit_exceeded")
+    ) || info.as_object().is_some_and(|info| {
+        info.contains_key("usageLimitExceeded") || info.contains_key("usage_limit_exceeded")
+    })
+}
+
 /// `thread/tokenUsage/updated` → a [`AgentEvent::Usage`] snapshot of the LAST
 /// turn's tokens (held by the session loop, emitted before `Done`).
 pub(crate) fn usage_event(params: &Value) -> Option<AgentEvent> {
@@ -779,6 +793,27 @@ mod tests {
         );
         assert_eq!(user_message_text(&json!({"text": "  "})), None);
         assert_eq!(user_message_text(&json!({})), None);
+    }
+
+    #[test]
+    fn turn_usage_limit_accepts_string_and_object_shapes() {
+        for info in [
+            json!("usageLimitExceeded"),
+            json!("usage_limit_exceeded"),
+            json!({"usageLimitExceeded": {}}),
+            json!({"usage_limit_exceeded": {"resetsAt": 1}}),
+        ] {
+            assert!(
+                turn_usage_limited(&json!({"turn": {"error": {"codexErrorInfo": info}}})),
+                "{info}"
+            );
+        }
+        assert!(!turn_usage_limited(
+            &json!({"turn": {"error": {"message": "x"}}})
+        ));
+        assert!(!turn_usage_limited(
+            &json!({"turn": {"error": {"codexErrorInfo": "contextWindowExceeded"}}})
+        ));
     }
 
     #[test]
