@@ -743,11 +743,14 @@ mod tests {
         app.frames(20);
         app.host.run_command("shell.settings");
         app.frames(20);
-        app.click("#settings-nav >> role:tab \"MCP\"");
-        app.frames(20);
-        assert_eq!(app.error(), None);
+        let mut settings = app.window("settings").expect("settings isn't open in a window of its own");
+        settings.ui.scene.borrow_mut().resize(1200., 1200.);
+        settings.frames(20);
+        settings.click("#settings-nav >> role:tab \"MCP\"");
+        settings.frames(20);
+        assert_eq!(settings.error(), None);
 
-        let texts = app.texts();
+        let texts = settings.texts();
         assert!(texts.iter().any(|t| t == "Your servers"), "missing servers section: {texts:?}");
         assert!(texts.iter().any(|t| t == "Waiting for you"), "missing requests: {texts:?}");
         assert!(texts.iter().any(|t| t == "Add Context7"), "missing request: {texts:?}");
@@ -769,49 +772,49 @@ mod tests {
         assert!(texts.iter().any(|t| t == "linear_personal"), "missing agent name: {texts:?}");
         assert!(texts.iter().any(|t| t == "Add account"), "missing Add account: {texts:?}");
 
-        app.click("#settings-page >> role:button \"Linear · Work actions\"");
-        app.frames(20);
-        assert_eq!(app.error(), None);
-        app.click("role:button \"Rename…\"");
-        app.frames(20);
-        assert_eq!(app.error(), None);
-        let rename_texts = app.texts();
+        settings.click("#settings-page >> role:button \"Linear · Work actions\"");
+        settings.frames(20);
+        assert_eq!(settings.error(), None);
+        settings.click("role:button \"Rename…\"");
+        settings.frames(20);
+        assert_eq!(settings.error(), None);
+        let rename_texts = settings.texts();
         assert!(rename_texts.iter().any(|t| t == "Rename account"), "missing rename dialog: {rename_texts:?}");
         assert!(
             rename_texts.iter().any(|t| t == "Your agents will see it as linear_work."),
             "missing agent name preview: {rename_texts:?}"
         );
-        app.keys("Escape");
-        app.frames(20);
+        settings.keys("Escape");
+        settings.frames(20);
 
-        app.click("#settings-page >> role:button \"Add account\"");
-        app.frames(20);
-        assert_eq!(app.error(), None);
-        let account_texts = app.texts();
+        settings.click("#settings-page >> role:button \"Add account\"");
+        settings.frames(20);
+        assert_eq!(settings.error(), None);
+        let account_texts = settings.texts();
         assert!(
             account_texts.iter().any(|t| t == "Add another Linear account"),
             "missing add-account step: {account_texts:?}"
         );
         assert!(account_texts.iter().any(|t| t == "Account name"), "missing account name field: {account_texts:?}");
-        app.keys("Escape");
-        app.frames(20);
+        settings.keys("Escape");
+        settings.frames(20);
 
-        app.click("#settings-page >> role:button \"Connect\"[1]");
-        app.frames(20);
-        assert_eq!(app.error(), None);
-        let own_app_texts = app.texts();
+        settings.click("#settings-page >> role:button \"Connect\"[1]");
+        settings.frames(20);
+        assert_eq!(settings.error(), None);
+        let own_app_texts = settings.texts();
         assert!(own_app_texts.iter().any(|t| t == "Connect Acme"), "missing own-app dialog: {own_app_texts:?}");
         assert!(
             own_app_texts.iter().any(|t| t == "http://localhost:38417/callback"),
             "missing redirect URL: {own_app_texts:?}"
         );
-        app.keys("Escape");
-        app.frames(20);
+        settings.keys("Escape");
+        settings.frames(20);
 
-        app.click("#settings-page >> role:button \"Custom server\"");
-        app.frames(20);
-        assert_eq!(app.error(), None);
-        let form_texts = app.texts();
+        settings.click("#settings-page >> role:button \"Custom server\"");
+        settings.frames(20);
+        assert_eq!(settings.error(), None);
+        let form_texts = settings.texts();
         assert!(form_texts.iter().any(|t| t == "Add server"), "missing custom server dialog: {form_texts:?}");
         assert!(form_texts.iter().any(|t| t == "Remote URL"), "missing server type choice: {form_texts:?}");
     }

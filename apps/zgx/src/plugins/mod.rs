@@ -1157,6 +1157,11 @@ fn write_elements(map: &Json) {
 }
 
 pub fn templates_root() -> Option<PathBuf> {
+    // A dev build's own (`ZERON_ZGX_TEMPLATES`): over another app's data it
+    // never rewrites that app's templates (its `.zeron`, `.live`, status).
+    if let Some(dir) = std::env::var_os("ZERON_ZGX_TEMPLATES").filter(|d| !d.is_empty()) {
+        return Some(PathBuf::from(dir));
+    }
     engine::data_dir().map(|dir| dir.join("templates"))
 }
 

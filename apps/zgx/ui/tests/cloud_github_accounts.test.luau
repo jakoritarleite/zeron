@@ -36,9 +36,11 @@ local function open(): any
 	app:command("cloud_stub.offer")
 	app:command("shell.settings")
 	app:frames(20)
-	app:click(`{NAV} >> role:tab "Cloud"`)
-	app:frames(30)
-	return app
+	local win = app:window("settings")
+	win:resize(1200, 1400)
+	win:click(`{NAV} >> role:tab "Cloud"`)
+	win:frames(30)
+	return win
 end
 
 test("one login: named, with another on offer, and repositories name no one", function()

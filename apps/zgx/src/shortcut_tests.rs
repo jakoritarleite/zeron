@@ -36,8 +36,16 @@ fn mount() -> Window {
             seen.push((key, command.id.clone()));
         }
     }
+    let heard: Rc<RefCell<Vec<String>>> = Rc::default();
+    let keys = bind_shortcuts(&app, heard.clone());
+    Window { app, closed, heard, _keys: keys }
+}
+
+/// The app's shortcuts bound at `app`'s root, as AppKit's menu sends them to
+/// the key window, each one heard into `heard`.
+fn bind_shortcuts(app: &TestApp, heard: Rc<RefCell<Vec<String>>>) -> KeymapBinding {
     let mut map = Keymap::new();
-    for command in commands {
+    for command in app.host.commands().get() {
         let Some(key) = command.key.as_deref() else {
             continue;
         };
@@ -50,8 +58,7 @@ fn mount() -> Window {
     }
     let root = app.ui.scene.borrow().root();
     let keys = app.ui.input.bind_keys(root, map);
-    let heard: Rc<RefCell<Vec<String>>> = Rc::default();
-    let into = heard.clone();
+    let into = heard;
     let listener = app.ui.input.listen(root, move |event| {
         if event.phase == zgx::input::EventPhase::Capture || event.default_prevented() {
             return;
@@ -64,19 +71,43 @@ fn mount() -> Window {
         }
     });
     std::mem::forget(listener);
-    Window { app, closed, heard, _keys: keys }
+    keys
+}
+
+/// Settings, open in its own window, with the shortcuts bound there too.
+struct Settings {
+    app: TestApp,
+    heard: Rc<RefCell<Vec<String>>>,
+    _keys: KeymapBinding,
+}
+
+fn press_in(app: &mut TestApp, heard: &RefCell<Vec<String>>, keys: &str) -> Option<String> {
+    heard.borrow_mut().clear();
+    app.keys(keys);
+    let heard: Vec<String> = heard.borrow_mut().drain(..).collect();
+    for id in &heard {
+        assert!(app.host.run_command(id), "{id} didn't run");
+    }
+    app.frames(30);
+    heard.into_iter().next()
+}
+
+impl Settings {
+    fn press(&mut self, keys: &str) -> Option<String> {
+        press_in(&mut self.app, &self.heard, keys)
+    }
 }
 
 impl Window {
     fn press(&mut self, keys: &str) -> Option<String> {
-        self.heard.borrow_mut().clear();
-        self.app.keys(keys);
-        let heard: Vec<String> = self.heard.borrow_mut().drain(..).collect();
-        for id in &heard {
-            assert!(self.app.host.run_command(id), "{id} didn't run");
-        }
-        self.app.frames(30);
-        heard.into_iter().next()
+        press_in(&mut self.app, &self.heard, keys)
+    }
+    fn settings(&self) -> Settings {
+        let app = self.app.window("settings").expect("settings isn't open in a window of its own");
+        app.frames(20);
+        let heard: Rc<RefCell<Vec<String>>> = Rc::default();
+        let keys = bind_shortcuts(&app, heard.clone());
+        Settings { app, heard, _keys: keys }
     }
     fn state(&self, name: &str) -> Value {
         self.app
@@ -159,9 +190,10 @@ fn the_shortcuts_reach_their_commands_from_any_focus() {
         press(&mut w, "cmd+k", "shell.palette", false, &|w| w.state("shell_palette_open") == Value::Bool(true));
         press(&mut w, "cmd+b", "shell.toggle_sidebar", false, &|w| w.state("shell_collapsed") == Value::Bool(true));
         press(&mut w, "cmd+b", "shell.toggle_sidebar", true, &|w| w.state("shell_collapsed") == Value::Bool(false));
-        press(&mut w, "cmd+,", "shell.settings", false, &|w| w.route().starts_with("/settings"));
-        w.app.key(zgx::input::Key::Escape);
+        press(&mut w, "cmd+,", "shell.settings", false, &|w| w.state("shell_settings_open") == Value::Bool(true));
+        w.settings().app.key(zgx::input::Key::Escape);
         w.app.frames(20);
+        assert_eq!(w.state("shell_settings_open"), Value::Bool(false), "Escape didn't close settings");
         press(&mut w, "cmd+r", "shell.toggle_files", false, &|w| w.app.bounds("#shell-files").width == 0.);
         press(&mut w, "cmd+r", "shell.toggle_files", true, &|w| w.app.bounds("#shell-files").width > 0.);
         if !matches!(at, Focus::Editor) {
@@ -566,41 +598,42 @@ fn published(w: &Window, id: &str) -> Option<String> {
 
 #[test]
 fn a_rebound_shortcut_takes_effect_at_once() {
-    let mut w = mount();
+    let w = mount();
     w.app.host.run_command("shell.settings");
     w.app.frames(20);
-    w.app.click("#settings-nav >> role:tab \"Shortcuts\"");
-    w.app.frames(30);
+    let mut settings = w.settings();
+    settings.app.click("#settings-nav >> role:tab \"Shortcuts\"");
+    settings.app.frames(30);
     assert_eq!(published(&w, "shell.toggle_terminal").as_deref(), Some("cmd+j"));
 
     let recorder = "#settings-page >> role:button ~\"Change Toggle terminal\"";
-    w.app.click(recorder);
-    w.app.frames(5);
+    settings.app.click(recorder);
+    settings.app.frames(5);
     let other = if cfg!(target_os = "macos") { "ctrl+alt+t" } else { "meta+alt+t" };
-    w.app.keys(other);
-    w.app.frames(10);
+    settings.app.keys(other);
+    settings.app.frames(10);
     assert_eq!(published(&w, "shell.toggle_terminal").as_deref(), Some(other), "rebound at once");
-    assert!(w.app.texts().iter().any(|t| t.contains("Reset")), "a rebound row offers Reset");
+    assert!(settings.app.texts().iter().any(|t| t.contains("Reset")), "a rebound row offers Reset");
 
-    w.app.click(recorder);
-    w.app.frames(5);
-    assert_eq!(w.press("cmd+b"), None, "⌘B goes to the recorder, not its command");
+    settings.app.click(recorder);
+    settings.app.frames(5);
+    assert_eq!(settings.press("cmd+b"), None, "⌘B goes to the recorder, not its command");
     assert_eq!(published(&w, "shell.toggle_terminal").as_deref(), Some(other), "a taken key is refused");
     assert_eq!(published(&w, "shell.toggle_sidebar").as_deref(), Some("cmd+b"));
-    let said = w.app.texts();
+    let said = settings.app.texts();
     assert!(
         said.iter().any(|t| t.contains("is already assigned to Toggle sidebar")),
         "the refusal names its owner: {said:?}"
     );
-    w.app.click(recorder);
-    w.app.frames(5);
-    assert_eq!(w.press("cmd+shift+y"), None);
+    settings.app.click(recorder);
+    settings.app.frames(5);
+    assert_eq!(settings.press("cmd+shift+y"), None);
     assert_eq!(published(&w, "shell.toggle_terminal").as_deref(), Some("shift+cmd+y"), "a free ⌘ key records");
 
-    w.app.click("#settings-page >> role:button ~\"Reset Toggle terminal\"");
-    w.app.frames(10);
+    settings.app.click("#settings-page >> role:button ~\"Reset Toggle terminal\"");
+    settings.app.frames(10);
     assert_eq!(published(&w, "shell.toggle_terminal").as_deref(), Some("cmd+j"));
-    assert_eq!(w.app.error(), None);
+    assert_eq!(settings.app.error(), None);
 }
 
 #[test]
@@ -635,5 +668,6 @@ fn check_for_updates_and_settings_lead_the_application_menu() {
     let mut w = w;
     assert!(w.app.host.run_command("shell.check_updates"), "no shell.check_updates command");
     w.app.frames(20);
-    assert_eq!(w.route(), "/settings/about", "Check for Updates… didn't open About & updates");
+    assert_eq!(w.state("shell_settings_open"), Value::Bool(true), "Check for Updates… didn't open settings");
+    assert_eq!(w.state("shell_settings_at"), Value::from("about"), "Check for Updates… didn't open About & updates");
 }

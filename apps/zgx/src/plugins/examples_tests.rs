@@ -3401,16 +3401,18 @@ fn settings_pages_lay_out_at_full_width_with_plugins_loaded() {
             app.host.reload().unwrap();
             app.frames(30);
         }
-        let page = app.bounds("settings-page");
-        assert!(page.width > 400., "late={late}: the page's width: {page:?}\n{}", app.tree());
-        assert!(app.bounds("settings-nav").width > 100., "late={late}: {:?}", app.bounds("settings-nav"));
-        app.click("#settings-nav >> role:tab \"Appearance\"");
-        app.frames(20);
-        let row = app.bounds("setting-scheme");
-        assert!(row.width > 400., "late={late}: a page's row: {row:?}\n{}", app.tree());
-        app.click("#setting-scheme >> role:radio \"Dark\"");
-        app.frames(10);
-        assert_eq!(app.error(), None);
+        let mut settings = app.window("settings").expect("settings isn't open in a window of its own");
+        settings.frames(20);
+        let page = settings.bounds("settings-page");
+        assert!(page.width > 400., "late={late}: the page's width: {page:?}\n{}", settings.tree());
+        assert!(settings.bounds("settings-nav").width > 100., "late={late}: {:?}", settings.bounds("settings-nav"));
+        settings.click("#settings-nav >> role:tab \"Appearance\"");
+        settings.frames(20);
+        let row = settings.bounds("setting-scheme");
+        assert!(row.width > 400., "late={late}: a page's row: {row:?}\n{}", settings.tree());
+        settings.click("#setting-scheme >> role:radio \"Dark\"");
+        settings.frames(10);
+        assert_eq!(settings.error(), None);
     }
 }
 

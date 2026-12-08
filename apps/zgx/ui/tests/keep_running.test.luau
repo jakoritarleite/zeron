@@ -21,7 +21,7 @@ local function open(): any
 	app:command("settings_stub.sign_in")
 	app:command("shell.settings")
 	app:frames(20)
-	return app
+	return app:window("settings")
 end
 
 test("on until turned off, and the row says what quitting does", function()

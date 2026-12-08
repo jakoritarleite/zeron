@@ -37,6 +37,7 @@ mod previews;
 mod projects;
 mod quit_prompt;
 mod relaunch;
+mod script_windows;
 mod session_home;
 mod sessions;
 mod settings;
@@ -447,6 +448,7 @@ fn open_main(cx: &mut WindowContext, inspect: bool) {
     plugins::install(cx, &host);
     let chrome = plugins::host_bar::view(cx, host.shared("zeron.locale", "en").signal());
     let floor = host.shared("toast_floor", 16.);
+    script_windows::follow(cx, &host, inspect);
     let view = serve_with(cx, host, "app.luau", inspect, Some(chrome), menu_bar::Role::Bar);
     plugins::host_bar::follow(floor);
     plugins::set_view(view);

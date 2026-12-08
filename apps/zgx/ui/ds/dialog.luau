@@ -6,6 +6,7 @@ local Icon = require("@self/icon")
 local TextField = require("@self/text_field")
 local glass = require("@self/glass")
 local material = require("@self/material")
+local control = require("@self/control")
 
 local M = {}
 
@@ -69,6 +70,8 @@ local function stage(props: { open: State<boolean>, label: Label, dismissable: b
 		end
 	end)
 	return ui.modal {
+		-- Drawn over the system's controls: its own are drawn too, where the build has them.
+		provide = if (control :: any).NATIVE then { [(control :: any).NATIVE] = false } else nil,
 		open = function()
 			return shown:get()
 		end,

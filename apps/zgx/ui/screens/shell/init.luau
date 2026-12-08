@@ -100,6 +100,10 @@ return function(): Node
 		end
 	end
 	runs["shell.close"] = function()
+		if route.settings_open:peek() and route.settings_active:peek() then
+			route.leave_settings()
+			return
+		end
 		local panel: any = boundary.load("@app/screens/panel")
 		if panel and panel.close_active_tab and (panel.close_active_tab :: any)() then
 			return
@@ -207,7 +211,7 @@ return function(): Node
 		end
 	end
 	runs["shell.new_project"] = function()
-		if route.current:peek().name == "settings" then
+		if route.settings_open:peek() and route.settings_active:peek() then
 			return
 		end
 		local add: any = boundary.load("@app/screens/shell/add_project")
@@ -293,49 +297,18 @@ return function(): Node
 	local function window_w(): number
 		return root.width or 1240
 	end
-	local function in_settings(): boolean
-		return route.current:get().name == "settings"
-	end
-	local was_settings = in_settings()
+	-- Settings closed: the keys go back to the composer, as they did when settings stood in this window.
+	local was_settings = route.settings_open:peek()
 	ui.effect(function()
-		local now = in_settings()
+		local now = route.settings_open:get()
 		if was_settings and not now then
-			ui.after(0, function()
-				local el = root:peek()
-				if el then
-					el:blur()
-				end
-			end)
+			local shared: any = boundary.load("@app/screens/chat/shared")
+			if shared then
+				shared.focus:add(1)
+			end
 		end
 		was_settings = now
 	end)
-	local function settings_view(): Node
-		return
-		ui.show(
-				in_settings,
-				ui.column {
-					id = "shell-settings",
-					hook = false,
-					w_full = true,
-					h_full = true,
-					focusable = true,
-					focus = { outline = 0 },
-					on_mount = function(el)
-						el:focus()
-					end,
-					on_key = function(e): boolean
-						if e.key == "Escape" then
-							route.leave_settings()
-							return true
-						end
-						return false
-					end,
-					boundary.screen(boundary.named("shell.boundary.screen.settings"), "@app/screens/shell/settings", function(settings): Node
-						return settings.View({ inset = true, collapsed = collapsed :: any })
-					end),
-				}
-			)
-	end
 	local frosted = ui.computed(function(): number
 		return if material.see_through() then 1 else 0
 	end)
@@ -406,20 +379,18 @@ return function(): Node
 				ui.div {
 					h_full = true,
 					shrink = 0,
-					hidden = in_settings,
 					boundary.screen(boundary.named("shell.boundary.screen.sidebar"), "@app/screens/shell/sidebar", function(Sidebar): Node
 						return Sidebar { collapsed = collapsed :: any, limit = sidebar_limit, direct = sidebar_direct, top = ds.TitleBar.bar_height }
 					end),
 				},
 				boundary.screen(boundary.named("shell.boundary.screen.page"), "@app/screens/shell/page", function(Page): Node
-					return Page { files = files, width = window_w, away = in_settings, settings = settings_view }
+					return Page { files = files, width = window_w }
 				end, { pass = true }),
 			},
 			if view.rail
 				then ui.div {
 					id = "shell-rail",
 					absolute = true,
-					hidden = in_settings,
 					left = ds.island.metrics().inset,
 					bottom = ds.island.metrics().inset,
 					boundary.screen(boundary.named("shell.boundary.screen.rail"), "@app/screens/shell/sidebar", function(Sidebar): Node
@@ -446,7 +417,6 @@ return function(): Node
 			h = 0,
 			overflow = "visible",
 			pointer_events = "none",
-			hidden = in_settings,
 			ui.presence(function(): string
 				local sidebar: any = boundary.load("@app/screens/shell/sidebar")
 				local c = sidebar and sidebar.card:get()

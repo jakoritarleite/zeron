@@ -154,7 +154,10 @@ fn states(w: f32, h: f32) -> Vec<(String, usize, Vec<Covered>)> {
     take(&mut app, "a session, its panel open");
     assert!(app.host.run_command("shell.settings"), "no shell.settings command");
     app.frames(40);
-    take(&mut app, "Settings");
+    let mut settings = app.window("settings").expect("Settings opens in a window of its own");
+    settings.ui.scene.borrow_mut().resize(w, h);
+    settings.frames(40);
+    take(&mut settings, "Settings");
     out
 }
 

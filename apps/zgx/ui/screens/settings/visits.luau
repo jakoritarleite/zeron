@@ -4,8 +4,7 @@ local route = require("@app/screens/shell/route")
 local Visits = require("@app/screens/visits")
 
 local v = Visits.new("settings", function(): string?
-	local r = route.current:get()
-	return if r.name == "settings" then r.page else nil
+	return if route.settings_open:get() then route.settings_page:get() else nil
 end)
 
 return {

@@ -33,6 +33,7 @@ test("⌘⇧N opens New project and closes it again, but not over settings", fun
 	expect(shown(app)).to_be(false)
 	app:command("shell.settings")
 	app:frames(20)
+	app:set_state("shell_settings_active", true)
 	app:command("shell.new_project")
 	app:frames(20)
 	expect(shown(app)).to_be(false)

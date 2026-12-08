@@ -22,9 +22,10 @@ local function settings(page: string?): any
 	app:command("settings_stub.sign_in")
 	app:command("shell.settings")
 	app:frames(20)
-	app:click(`{NAV} >> role:tab "{page or "Browsing"}"`)
-	app:frames(30)
-	return app
+	local win = app:window("settings")
+	win:click(`{NAV} >> role:tab "{page or "Browsing"}"`)
+	win:frames(30)
+	return win
 end
 
 local function seed(app: any)
@@ -43,7 +44,7 @@ test("Browser settings: a heading of its own, Browsing and History, and General 
 	local app = settings()
 	expect(app:has(`{NAV} >> "Browser"`)).to_be(true)
 	expect(app:has(`{NAV} >> role:tab "History"`)).to_be(true)
-	expect(app:state("shell_route_path")).to_be("/settings/browser")
+	expect(app:state("shell_settings_at")).to_be("browser")
 	for _, label in { "Links and search", "Open links in", "Search engine", "Zoom", "Page zoom", "Developer", "Allow inspecting pages" } do
 		expect(shows(app, PAGE, label)).to_be(true)
 	end
@@ -51,7 +52,7 @@ test("Browser settings: a heading of its own, Browsing and History, and General 
 	expect(shows(app, PAGE, "New tab opens")).to_be(false)
 	app:click(`{NAV} >> role:tab "History"`)
 	app:frames(30)
-	expect(app:state("shell_route_path")).to_be("/settings/browser_history")
+	expect(app:state("shell_settings_at")).to_be("browser_history")
 	for _, label in { "Keep history", "Clear history", "No history yet" } do
 		expect(shows(app, PAGE, label)).to_be(true)
 	end

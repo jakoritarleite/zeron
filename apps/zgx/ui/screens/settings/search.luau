@@ -383,7 +383,7 @@ function M.Field(): Node
 end
 
 function M.focus(): boolean
-	if route.current:peek().name ~= "settings" then
+	if not route.settings_open:peek() then
 		return false
 	end
 	local el = field_ref:peek()

@@ -8,10 +8,13 @@ local function open(command: string?): any
 	app:frames(30)
 	app:command(command or "archived_days")
 	app:command("shell.settings")
+	app:set_state("shell_settings_active", true)
 	app:frames(10)
-	app:click('#settings-nav >> "Archived"')
-	app:frames(30)
-	return app
+	local win = app:window("settings")
+	win:resize(1200, 900)
+	win:click('#settings-nav >> "Archived"')
+	win:frames(30)
+	return win
 end
 
 local function line(app: any, target: string): string
@@ -171,7 +174,8 @@ test("Escape closes Delete all, and the page stays", function()
 	app:key("Escape")
 	app:frames(10)
 	expect(app:state("settings_archived_delete_all_open")).to_be(false)
-	expect(app:state("shell_route_path")).to_be("/settings/archived")
+	expect(app:state("shell_settings_open")).to_be(true)
+	expect(app:state("shell_settings_at")).to_be("archived")
 	expect(calls(app)).never.to_contain("delete:")
 end)
 

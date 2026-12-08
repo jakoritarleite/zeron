@@ -1,4 +1,5 @@
--- Where the main window is: a new chat (`home`), a session (`session/:id`) or a page of settings (`settings/:page`), in one `ui.router` with the history behind an
+-- Where the main window is: a new chat (`home`), a session (`session/:id`) or a plugin's page, in one `ui.router` with the history behind an
+-- Settings is a window of its own (settings_window): open while `settings_open` is, at `settings_page`, the page last shown kept for the next launch.
 
 local sessions = require("@account/sessions")
 local look = require("@app/screens/shell/project_look")
@@ -13,7 +14,6 @@ export type Choice = { value: string, label: string, hue: string?, src: string?,
 local ROUTES = {
 	home = "/",
 	session = "/session/:id",
-	settings = "/settings/:page",
 	plugin = "/plugin/:plugin/:page",
 }
 type Route = { name: string, params: { [string]: string }, path: string }
@@ -24,10 +24,6 @@ local function parse(path: string): Route
 	local id = string.match(path, "^/session/([^/]+)$")
 	if id then
 		return { name = "session", params = { id = id }, path = path }
-	end
-	local page = string.match(path, "^/settings/([^/]+)$")
-	if page then
-		return { name = "settings", params = { page = page }, path = path }
 	end
 	local plugin, ppage = string.match(path, "^/plugin/([^/]+)/([^/]+)$")
 	if plugin then
@@ -41,8 +37,7 @@ local function saved(): string?
 	if type(p) ~= "string" then
 		return nil
 	end
-	local r = parse(p)
-	return if r.name == "settings" then nil else r.path
+	return parse(p).path
 end
 local start = ui.state("shell_launch_start", saved() or "")
 local kept = ui.state("shell_route_path", if start:peek() ~= "" then start:peek() else "/")
@@ -78,11 +73,20 @@ end
 
 function M.make()
 	local h = history:peek()
-	local entries = h.entries
-	if #entries == 0 or entries[h.at] ~= kept:peek() then
-		entries, h = { kept:peek() }, { entries = { kept:peek() }, at = 1 }
-		history:set(h)
+	local entries: { string }, at = {}, 1
+	for i, path in h.entries do
+		if not string.match(path, "^/settings/") then
+			table.insert(entries, path)
+		end
+		if i == h.at then
+			at = math.max(1, #entries)
+		end
 	end
+	if #entries == 0 or entries[at] ~= kept:peek() then
+		entries, at = { kept:peek() }, 1
+	end
+	h = { entries = entries, at = at }
+	history:set(h)
 	router = ui.router {
 		routes = ROUTES,
 		initial = entries[1],
@@ -210,8 +214,6 @@ local where = steady(function(): Current
 	if r.name == "session" then
 		local c = chat_of(r.params.id)
 		return { name = "session", session = r.params.id, project = if c then c.project else nil }
-	elseif r.name == "settings" then
-		return { name = "settings", page = r.params.page }
 	elseif r.name == "plugin" then
 		return { name = "plugin", plugin = r.params.plugin, page = r.params.page }
 	end
@@ -223,20 +225,7 @@ local where = steady(function(): Current
 end)
 M.current = where
 
-local held = ui.state("shell_chat_route", { name = "home" } :: Current)
-ui.effect(function()
-	local now = where:get()
-	if now.name ~= "settings" and not same(now, held:peek()) then
-		held:set(now)
-	end
-end)
-M.chat = steady(function(): Current
-	local now = where:get()
-	if now.name ~= "settings" then
-		return now
-	end
-	return held:get()
-end)
+M.chat = where
 
 M.page = steady(function(): { plugin: string, id: string }?
 	local c = M.chat:get()
@@ -376,7 +365,7 @@ ui.effect(function()
 end)
 ui.effect(function()
 	local r = here()
-	if not M.launched:get() or r.name == "settings" then
+	if not M.launched:get() then
 		return
 	end
 	if last:peek() ~= r.path then
@@ -385,13 +374,12 @@ ui.effect(function()
 end)
 
 local settings_page = ui.persist("shell_settings_page", nil :: string?)
+M.settings_open = ui.state("shell_settings_open", false)
+M.settings_active = ui.state("shell_settings_active", false)
+M.settings_page = ui.state("shell_settings_at", settings_page:peek() or "general")
 ui.effect(function()
-	local r = here()
-	local page: string = r.params.page
-	if r.name ~= "settings" or page == "profile" then
-		return
-	end
-	if settings_page:peek() ~= page then
+	local page = M.settings_page:get()
+	if page ~= "profile" and settings_page:peek() ~= page then
 		settings_page:set(page)
 	end
 end)
@@ -514,15 +502,17 @@ local function reopened(): string
 end
 
 function M.settings(page: string?)
-	local r = at()
-	local to = page or (if r.name == "settings" then r.params.page else nil) or reopened()
-	if r.name == "settings" then
-		if r.params.page ~= to then
-			go("settings", { page = to }, true)
+	local open = M.settings_open:peek()
+	local to = page or (if open then M.settings_page:peek() else reopened())
+	ui.batch(function()
+		if M.settings_page:peek() ~= to then
+			M.settings_page:set(to)
 		end
-		return
+		M.settings_open:set(true)
+	end)
+	if open then
+		pcall(ui.invoke, "app.raise_window", "settings")
 	end
-	go("settings", { page = to })
 end
 
 local link = ui.shared("app.link", { seq = 0 } :: { seq: number, chat: string?, settings: string? })
@@ -552,19 +542,7 @@ function M.plugin_page(plugin: string, page: string)
 end
 
 function M.leave_settings()
-	if at().name ~= "settings" then
-		return
-	end
-	if router and router.can_back:peek() then
-		router.back()
-		return
-	end
-	local c = M.chat:peek()
-	if c.name == "session" and c.session then
-		go("session", { id = c.session })
-	else
-		go("home")
-	end
+	M.settings_open:set(false)
 end
 
 function M.back()
@@ -589,5 +567,7 @@ function M.aux_click(e: { button: any }): boolean
 	end
 	return false
 end
+
+require("@app/screens/shell/settings_window")(M)
 
 return M

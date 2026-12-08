@@ -1372,9 +1372,11 @@ local function settings(old_edge: boolean?): any
 	end
 	app:command("shell.settings")
 	app:frames(20)
-	app:click(`{NAV} >> role:tab "Cloud"`)
-	app:frames(30)
-	return app
+	local win = app:window("settings")
+	win:resize(1200, 900)
+	win:click(`{NAV} >> role:tab "Cloud"`)
+	win:frames(30)
+	return win
 end
 
 test("Settings → Cloud lists every size with its rate, none held back", function()

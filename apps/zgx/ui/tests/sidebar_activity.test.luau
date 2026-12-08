@@ -190,8 +190,10 @@ test("Activity: the view menu opens its settings, and holds what it stands aside
 	expect(line("Create section"):find("disabled", 1, true) ~= nil).to_be(true)
 	app:click('role:button "Activity settings…"')
 	settle(app)
-	expect(app:has('"Activity sidebar"')).to_be(true)
-	expect(app:has('"Archive idle chats"')).to_be(true)
+	expect(app:state("shell_settings_open")).to_be(true)
+	local win = app:window("settings")
+	expect(win:has('"Activity sidebar"')).to_be(true)
+	expect(win:has('"Archive idle chats"')).to_be(true)
 end)
 
 test("Activity: turned off from the view menu, the sidebar is grouped again", function()

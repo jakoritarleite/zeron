@@ -12,7 +12,7 @@ local function open(): any
 	app:command("settings_stub.sign_in")
 	app:command("shell.settings")
 	app:frames(20)
-	return app
+	return app:window("settings")
 end
 
 test("Language follows the Mac's until one is chosen, and lists each language in its own words", function()
@@ -34,7 +34,7 @@ test("choosing 简体中文 changes the page's words at once, and English brings
 	app:click('role:menuitem "简体中文"')
 	app:frames(20)
 	expect(app:state("settings_language")).to_be("zh-Hans")
-	expect(app:state("shell_route_path")).to_be("/settings/general")
+	expect(app:state("shell_settings_at")).to_be("general")
 	expect(shows(app, PAGE, "Send messages with")).to_be(false)
 	expect(shows(app, PAGE, "Compact mode")).to_be(false)
 	expect(shows(app, PAGE, "简体中文")).to_be(true)

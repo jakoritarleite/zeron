@@ -2,14 +2,19 @@ local NAV = "#settings-nav"
 local PAGE = "#settings-page"
 local TAB = `{NAV} >> role:tab "Greeter"`
 
+local main: any
+
 local function open(): any
 	local app = mount("plugin_settings_fixture.luau")
+	main = app
 	app:resize(1200, 1000)
 	app:frames(30)
 	app:command("settings_stub.sign_in")
 	app:command("shell.settings")
 	app:frames(20)
-	return app
+	local win = app:window("settings")
+	win:resize(1200, 1000)
+	return win
 end
 
 local function greeter(app: any): any
@@ -174,7 +179,7 @@ test("a chosen option's own words stand in for the setting's", function()
 	expect(app:tree("#setting-place")).never.to_contain("Its place in the title bar.")
 	local row = node(app, PAGE, "#setting-place")
 	app:click(`{PAGE} >> role:button "Where it shows"`)
-	app:frames(20)
+	main:frames(20)
 	app:click('role:menuitem "At the start"')
 	app:frames(20)
 	expect(said(app, "set:settings-demo:place:start")).to_be(true)
@@ -314,7 +319,7 @@ test("a plugin's wallpaper is used from its own page, said on Appearance, and ta
 	local words, select = box_of(app, NEW_CHAT, 'text "Wallpaper"'), box_of(app, NEW_CHAT, 'button "Wallpaper"')
 	expect((select :: any).x > (words :: any).x + 300).to_be(true)
 	expect(math.abs((select :: any).y - (words :: any).y) < 24).to_be(true)
-	expect(app:has("#new-chat-background")).to_be(true)
+	expect(main:has("#new-chat-background")).to_be(true)
 	app:click(`{PAGE} >> role:button "Open Parallax scenes"`)
 	app:frames(20)
 	expect(line(app, "Use as wallpaper")).never.to_be("")
@@ -326,7 +331,8 @@ test("a plugin's wallpaper is used from its own page, said on Appearance, and ta
 	expect(app:state("shell_wallpaper_plugin")).to_be("")
 	expect(app:state("shell_wallpaper")).to_be("none")
 	expect(line(app, "From Parallax scenes")).to_be("")
-	expect(app:has("#new-chat-background")).to_be(false)
+	main:frames(30)
+	expect(main:has("#new-chat-background")).to_be(false)
 end)
 
 test("a plugin's wallpaper going off falls back to Appearance's choice, and another plugin's takes over", function()
@@ -356,7 +362,7 @@ test("a plugin's wallpaper going off falls back to Appearance's choice, and anot
 	expect(line(app, "From Parallax scenes")).to_be("")
 	expect(app:state("shell_wallpaper")).to_be("image")
 	expect(line(app, "zeron.png")).never.to_be("")
-	expect(app:has("#new-chat-background")).to_be(false)
+	expect(main:has("#new-chat-background")).to_be(false)
 	app:command("scenes_on")
 	app:frames(20)
 	expect(line(app, "From Parallax scenes.")).never.to_be("")

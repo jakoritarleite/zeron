@@ -3,6 +3,16 @@ use zgx_script::{ScriptHost, Value};
 
 pub fn install(cx: &mut WindowContext, host: &ScriptHost) {
     host.shared("system.popups_blur", !cfg!(windows));
+    // Popups over macOS 26's glass: a translucent popup fill shows it.
+    host.shared("system.popups_glass", zgx_desktop::popup_glass());
+    // `ui.native_menu`'s items take a `subtitle` (shown on macOS 14 and later).
+    host.shared("system.menu_subtitles", cfg!(target_os = "macos"));
+    // Popups kept in the window (while a template is a preview, under its
+    // card): no panel's glass behind them, and the window's top layer above.
+    let held = host.shared("system.popups_held", crate::plugins::preview::current().is_some());
+    crate::plugins::preview::on_change(move |p| {
+        held.set(Value::Bool(p.is_some()));
+    });
     let shared = host.shared("system.reduced_transparency", false);
     #[cfg(windows)]
     {

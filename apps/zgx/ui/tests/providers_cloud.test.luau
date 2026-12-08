@@ -14,8 +14,12 @@ local function asked(app: any, entry: string): boolean
 	return false
 end
 
+-- The main window behind the settings window `open` gives: some of what that window animates moves with its frames.
+local main: any
+
 local function open(with_cloud: boolean): any
 	local app = mount("shell_fixture.luau")
+	main = app
 	app:resize(1200, 900)
 	app:frames(30)
 	app:command("settings_stub.sign_in")
@@ -24,9 +28,10 @@ local function open(with_cloud: boolean): any
 	end
 	app:command("shell.settings")
 	app:frames(20)
-	app:click(`{NAV} >> role:tab "Providers"`)
-	app:frames(30)
-	return app
+	local win = app:window("settings")
+	win:click(`{NAV} >> role:tab "Providers"`)
+	win:frames(30)
+	return win
 end
 
 test("with Cloud on, Providers offers Cloud: its agents' accounts, no switch or settings, keys added on each card", function()
@@ -56,7 +61,7 @@ test("with Cloud on, Providers offers Cloud: its agents' accounts, no switch or 
 	expect(shows(app, PAGE, "Add Claude Code account")).to_be(true)
 	expect(shows(app, PAGE, "Anthropic API key")).to_be(false)
 	app:click(`{PAGE} >> "Add API key" [1]`)
-	app:frames(20)
+	main:frames(20)
 	expect(app:has('role:dialog "Add API key"')).to_be(true)
 	expect(app:has('role:dialog "Add API key" >> role:textbox "Name (optional)"')).to_be(true)
 	app:type('role:dialog "Add API key" >> role:textbox "Base URL (optional)"', "https://gateway.example/claude")

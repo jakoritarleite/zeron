@@ -10,6 +10,7 @@ local M = {}
 
 type Picture = { path: string, w: number, h: number }
 local open = ui.state("project_edit_open", false)
+local at = ui.state("project_edit_at", "main")
 local editing = ui.state("project_edit_id", nil :: string?)
 local also = ui.state("project_edit_also", {} :: { string })
 local name = ui.state("project_edit_name", "")
@@ -63,7 +64,7 @@ local function shown_hue(): string
 	return if id then look.hue(id) else "violet"
 end
 
-function M.open(id: string, start: { [string]: any }?, others: { string }?)
+function M.open(id: string, start: { [string]: any }?, others: { string }?, where: string?)
 	local p: sessions.Project? = nil
 	for _, q in sessions.now:peek().projects do
 		if q.id == id then
@@ -97,6 +98,7 @@ function M.open(id: string, start: { [string]: any }?, others: { string }?)
 			zoom:set(start.zoom or 1)
 			centre:set(start.centre or { x = 0.5, y = 0.5 })
 		end
+		at:set(where or "main")
 		open:set(true)
 	end)
 end
@@ -630,8 +632,12 @@ local function save()
 	apply()
 end
 
-function M.Dialog(): Node
-	return ds.Dialog {
+-- `where` is the window it shows in ("main", or "settings"): the one that opened it.
+function M.Dialog(where: string?): Node
+	local here = where or "main"
+	return ui.show(function(): boolean
+		return at:get() == here
+	end, ds.Dialog {
 		open = open,
 		title = ui.t("shell.sidebar.project.edit.title") :: any,
 		size = "md",
@@ -692,7 +698,7 @@ function M.Dialog(): Node
 				},
 			}),
 		},
-	}
+	})
 end
 
 return M

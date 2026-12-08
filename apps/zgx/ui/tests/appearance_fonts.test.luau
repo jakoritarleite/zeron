@@ -1,16 +1,22 @@
 local PAGE = "#settings-page"
 local NAV = "#settings-nav"
 
+-- The main window, behind the settings window `appearance` gives: its frames are the app's clock too.
+local main: any
+
 local function appearance(): any
 	local app = mount("shell_fixture.luau")
+	main = app
 	app:resize(1200, 900)
 	app:frames(30)
 	app:command("settings_stub.sign_in")
 	app:command("shell.settings")
 	app:frames(20)
-	app:click(`{NAV} >> role:tab "Appearance"`)
-	app:frames(30)
-	return app
+	local win = app:window("settings")
+	win:resize(1200, 900)
+	win:click(`{NAV} >> role:tab "Appearance"`)
+	win:frames(30)
+	return win
 end
 
 local function fonts(app: any): (string?, string?)
@@ -49,6 +55,7 @@ test("Appearance: an interface font picked from this computer's is the window's 
 	expect(sans).to_be('"Inter"')
 	expect(mono).to_be(nil)
 	expect(app:state("interface_font")).to_be("Inter")
+	main:frames(40)
 	app:frames(40)
 	expect(app:has(`{PAGE} >> role:button "Interface font" >> "Inter"`)).to_be(true)
 	local again = appearance()

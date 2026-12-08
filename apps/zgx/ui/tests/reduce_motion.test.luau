@@ -137,6 +137,8 @@ test("with motion reduced, a switch built on stands its knob on the right", func
 	app:command("settings_stub.sign_in")
 	app:command("shell.settings")
 	app:frames(20)
+	app = app:window("settings")
+	app:resize(1200, 900)
 	app:click('#settings-nav >> role:tab "Appearance"')
 	app:frames(30)
 	local reduce = '#settings-page >> role:switch "Reduce motion"'

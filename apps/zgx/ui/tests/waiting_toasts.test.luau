@@ -20,6 +20,12 @@ local function shows(app: any, words: string): boolean
 	return app:has(`role:status >> "{words}"`)
 end
 
+-- Every Review there is: the notices' in the main window, and the Plugins page's in the settings window once it's open.
+local function reviews(app: any): number
+	local win = app:window("settings")
+	return app:count('role:button "Review"') + (if win then win:count('role:button "Review"') else 0)
+end
+
 local function calls(app: any): string
 	return table.concat(app:state("waiting_calls") or {}, ",")
 end
@@ -75,7 +81,7 @@ test("waiting: declined, a notice goes; the plugin's still reviewable on its pag
 	expect(shows(app, RANDOM)).to_be(false)
 	expect(shows(app, CUA)).to_be(true)
 	run(app, "waiting.plugins_page")
-	expect(app:count('role:button "Review"')).to_be(3)
+	expect(reviews(app)).to_be(3)
 end)
 
 test("waiting: the × is always there, and what it puts away stays away while Plugins keeps its Review", function()
@@ -87,8 +93,9 @@ test("waiting: the × is always there, and what it puts away stays away while Pl
 	run(app, "waiting.two")
 	expect(shows(app, CUA)).to_be(false)
 	run(app, "waiting.plugins_page")
-	expect(app:has('"Cua"')).to_be(true)
-	expect(app:count('role:button "Review"')).to_be(3)
+	expect(app:state("shell_settings_at")).to_be("plugins")
+	expect(app:window("settings"):has('"Cua"')).to_be(true)
+	expect(reviews(app)).to_be(3)
 	run(app, "waiting.change_cua")
 	expect(shows(app, CUA)).to_be(true)
 end)
@@ -104,7 +111,7 @@ test("waiting: of five, the stack shows its four and the fifth waits its turn", 
 	expect(app:count(REVIEW)).to_be(4)
 	run(app, "waiting.five")
 	run(app, "waiting.plugins_page")
-	expect(app:count('role:button "Review"')).to_be(9)
+	expect(reviews(app)).to_be(9)
 end)
 
 test("waiting: two plugins with one name have a notice each", function()

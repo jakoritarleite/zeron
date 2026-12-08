@@ -8,9 +8,11 @@ local function voice(stub: any?): any
 	app:set_state("settings_dictation", true)
 	app:command("shell.settings")
 	app:frames(20)
-	app:click('#settings-nav >> role:tab "Voice"')
-	app:frames(30)
-	return app
+	local win = app:window("settings")
+	win:resize(1200, 900)
+	win:click('#settings-nav >> role:tab "Voice"')
+	win:frames(30)
+	return win
 end
 
 local function shows(app: any, text: string): boolean

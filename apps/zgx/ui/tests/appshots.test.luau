@@ -106,10 +106,12 @@ local function settings(state: any): any
 	app:command("shell.settings")
 	app:frames(20)
 	app:set_state("appshots.state", state)
-	app:click('#settings-nav >> role:tab "Appshots"')
-	app:frames(30)
+	local win = app:window("settings")
+	win:click('#settings-nav >> role:tab "Appshots"')
+	win:frames(30)
 	expect(app:error()).to_be_nil()
-	return app
+	expect(win:error()).to_be_nil()
+	return win
 end
 
 test("Settings → Appshots says what each permission needs, and nothing once granted", function()

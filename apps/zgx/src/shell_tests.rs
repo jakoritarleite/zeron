@@ -110,8 +110,11 @@ fn the_title_bar_moves_the_window_across_its_width() {
 
     app.click("#shell-sidebar >> role:button \"Local\"");
     app.frames(30);
-    assert!(app.find("#settings").is_some(), "settings opened");
-    dead.push(("settings' strip", dead_zones(&mut app, BAR)));
+    let mut settings = app.window("settings").expect("settings isn't open in a window of its own");
+    settings.ui.scene.borrow_mut().resize(W, H);
+    settings.frames(20);
+    assert!(settings.find("#settings").is_some(), "settings opened");
+    dead.push(("settings' strip", dead_zones(&mut settings, BAR)));
     let dead: Vec<_> = dead.into_iter().filter(|(_, zones)| !zones.is_empty()).collect();
     assert!(dead.is_empty(), "points on the strip that don't move the window: {dead:?}");
 }
@@ -265,8 +268,10 @@ fn the_places_plugins_target_are_there() {
     assert!(app.find("#rail").is_none(), "a rail with the rail off");
     app.click("#shell-sidebar >> role:button \"Local\"");
     app.frames(30);
+    let mut settings = app.window("settings").expect("settings isn't open in a window of its own");
+    settings.frames(20);
     for target in ["#settings-nav", "#settings-page"] {
-        assert!(app.find(target).is_some(), "no {target}:\n{}", app.tree());
+        assert!(settings.find(target).is_some(), "no {target}:\n{}", settings.tree());
     }
 }
 

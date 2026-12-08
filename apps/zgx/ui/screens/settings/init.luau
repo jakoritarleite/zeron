@@ -114,8 +114,7 @@ settings.head(search.Field, {
 })
 
 ui.effect(function()
-	local r = route.current:get()
-	if r.name == "settings" and r.page == "account" then
+	if route.settings_open:get() and route.settings_page:get() == "account" then
 		search.open({ page = "profile", key = "email", title = "", where = "", score = 0 })
 	end
 end)

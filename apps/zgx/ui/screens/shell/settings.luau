@@ -86,8 +86,6 @@ M.add {
 	end,
 }
 
-local BACK = "::back"
-
 local TITLE_KEYS: { [string]: { string } } = {
 	general = { "General", "settings.general.title" },
 	appearance = { "Appearance", "settings.appearance.title" },
@@ -228,21 +226,16 @@ function M.View(props: { inset: boolean?, collapsed: State<boolean>? }?): Node
 			ds.Settings.Nav {
 				card = inset,
 				value = ui.computed(function(): string?
-					return route.current:get().page
+					return route.settings_page:get()
 				end) :: any,
 				on_choose = function(id: string)
-					if id == BACK then
-						route.leave_settings()
-					else
-						M.scroll:set(0)
-						route.settings(id)
-					end
+					M.scroll:set(0)
+					route.settings(id)
 				end,
 				width = require("@app/screens/shell/sidebar").width,
 				min_w = require("@app/screens/shell/fit").SIDEBAR_MIN,
 				max_w = require("@app/screens/shell/fit").SIDEBAR_MAX,
 				top = if inset then nil else TITLE_H,
-				lead = { { value = BACK, label = ui.t("settings.shell.back") :: any, icon = "arrow-left" } },
 				items = function(): { any }
 					local out: { any } = {}
 					local grouped = false
@@ -346,7 +339,7 @@ function M.View(props: { inset: boolean?, collapsed: State<boolean>? }?): Node
 					pb = "$space.8",
 					items = "center",
 					ui.presence(function(): string
-						local id = route.current:get().page
+						local id = route.settings_page:get()
 						if id and M.page(id) then
 							return id
 						end

@@ -380,7 +380,7 @@ local function project_row(_p: Row, _i: number, p: State<Row>): Node
 				end
 			end
 		end
-		require("@app/screens/shell/sidebar").edit_project(now.id, nil, others)
+		require("@app/screens/shell/sidebar").edit_project(now.id, nil, others, "settings")
 	end
 	local function face(): Node
 		return ds.Tile {

@@ -27,9 +27,11 @@ local function open(): any
 	app:command("settings_stub.sign_in")
 	app:command("shell.settings")
 	app:frames(20)
-	app:click(`{NAV} >> role:tab "MCP"`)
-	app:frames(30)
-	return app
+	local win = app:window("settings")
+	win:resize(1200, 900)
+	win:click(`{NAV} >> role:tab "MCP"`)
+	win:frames(30)
+	return win
 end
 
 test("MCP: with no server and nothing asked for, the list to add from is right under the page's words", function()

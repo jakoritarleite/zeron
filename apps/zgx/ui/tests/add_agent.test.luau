@@ -19,11 +19,12 @@ local function registry(): any
 	app:command("settings_stub.sign_in")
 	app:command("shell.settings")
 	app:frames(20)
-	app:click(`{NAV} >> role:tab "Providers"`)
-	app:frames(30)
-	app:click(`{PAGE} >> "Add another agent"`)
-	app:frames(40)
-	return app
+	local win = app:window("settings")
+	win:click(`{NAV} >> role:tab "Providers"`)
+	win:frames(30)
+	win:click(`{PAGE} >> "Add another agent"`)
+	win:frames(40)
+	return win
 end
 
 local function open(app: any, name: string)
@@ -38,6 +39,8 @@ test("Add an agent: a row on Providers, the registry listed, the built-in ones s
 	app:command("settings_stub.sign_in")
 	app:command("shell.settings")
 	app:frames(20)
+	local main = app
+	app = app:window("settings")
 	app:click(`{NAV} >> role:tab "Providers"`)
 	app:frames(30)
 	expect(shows(app, "Add another agent")).to_be(true)
@@ -53,7 +56,8 @@ test("Add an agent: a row on Providers, the registry listed, the built-in ones s
 	open(app, "Claude Agent")
 	expect(shows(app, "Every agent that speaks")).to_be(true)
 	app:click(`{PAGE} >> "Providers"`)
-	app:frames(40)
+	-- The main window's frames move what the settings window's presence animates.
+	main:frames(40)
 	expect(shows(app, "Your agents") or shows(app, "More agents")).to_be(true)
 	expect(shows(app, "Every agent that speaks")).to_be(false)
 end)

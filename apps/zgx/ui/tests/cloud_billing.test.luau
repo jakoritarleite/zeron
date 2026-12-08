@@ -33,11 +33,13 @@ local function open(page: string?, offer: boolean?): any
 	end
 	app:command("shell.settings")
 	app:frames(20)
+	local win = app:window("settings")
+	win:resize(1200, 900)
 	if page then
-		app:click(`{NAV} >> role:tab "{page}"`)
-		app:frames(30)
+		win:click(`{NAV} >> role:tab "{page}"`)
+		win:frames(30)
 	end
-	return app
+	return win
 end
 
 test("Cloud and Billing are listed only while the account has Cloud", function()
@@ -57,12 +59,12 @@ test("Cloud and Billing are listed only while the account has Cloud", function()
 	expect(app:has(`#settings-search-results >> "Extra credits"`)).to_be(true)
 	app:key("Enter")
 	app:frames(30)
-	expect(app:state("shell_route_path")).to_be("/settings/billing")
+	expect(app:state("shell_settings_at")).to_be("billing")
 end)
 
 test("Cloud shows its usage, GitHub and the repositories it can open", function()
 	local app = open("Cloud")
-	expect(app:state("shell_route_path")).to_be("/settings/cloud")
+	expect(app:state("shell_settings_at")).to_be("cloud")
 	expect(shows(app, PAGE, "Run agents on machines of their own")).to_be(true)
 	expect(app:has(`{PAGE} >> role:switch "Cloud"`)).to_be(false)
 	expect(asked_like(app, "cloud.usage:")).to_be(true)
@@ -106,7 +108,7 @@ end)
 
 test("Billing shows the credits, the plans and a pack", function()
 	local app = open("Billing")
-	expect(app:state("shell_route_path")).to_be("/settings/billing")
+	expect(app:state("shell_settings_at")).to_be("billing")
 	expect(shows(app, PAGE, "44,099")).to_be(true)
 	expect(shows(app, PAGE, "about 735 small-machine hours")).to_be(true)
 	expect(shows(app, PAGE, "Of 45,000")).to_be(true)

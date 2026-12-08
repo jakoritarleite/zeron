@@ -10,9 +10,11 @@ local function open(): any
 	app:command("fixture.cloud_projects")
 	app:command("shell.settings")
 	app:frames(20)
-	app:click(`{NAV} >> role:tab "Projects"`)
-	app:frames(30)
-	return app
+	local win = app:window("settings")
+	win:resize(1200, 900)
+	win:click(`{NAV} >> role:tab "Projects"`)
+	win:frames(30)
+	return win
 end
 
 local function said(app: any): string

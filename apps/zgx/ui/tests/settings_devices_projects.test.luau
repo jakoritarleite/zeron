@@ -11,9 +11,11 @@ local function open(page: string, before: { string }?): any
 	end
 	app:command("shell.settings")
 	app:frames(20)
-	app:click(`{NAV} >> role:tab "{page}"`)
-	app:frames(30)
-	return app
+	local win = app:window("settings")
+	win:resize(1200, 900)
+	win:click(`{NAV} >> role:tab "{page}"`)
+	win:frames(30)
+	return win
 end
 
 local function shows(app: any, scope: string, text: string): boolean

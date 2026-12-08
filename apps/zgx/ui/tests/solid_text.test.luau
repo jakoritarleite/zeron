@@ -10,9 +10,11 @@ local function appearance(scheme: string): any
 	app:command("settings_stub.sign_in")
 	app:command("shell.settings")
 	app:frames(20)
-	app:click(`{NAV} >> role:tab "Appearance"`)
-	app:frames(30)
-	return app
+	local win = app:window("settings")
+	win:resize(1200, 900)
+	win:click(`{NAV} >> role:tab "Appearance"`)
+	win:frames(30)
+	return win
 end
 
 local function read(app: any): { [string]: any }
