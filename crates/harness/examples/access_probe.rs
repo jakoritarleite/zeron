@@ -69,6 +69,7 @@ async fn turn(
         turn: Default::default(),
     };
     let request = RunRequest {
+        contained: false,
         prompt,
         harness: None,
         model: Some("claude-haiku-4-5".into()),

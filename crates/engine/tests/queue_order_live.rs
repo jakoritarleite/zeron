@@ -119,6 +119,7 @@ impl Rig {
 
     fn request(&self, prompt: String) -> RunRequest {
         RunRequest {
+            contained: false,
             mcp: None,
             prompt,
             harness: Some(self.id),

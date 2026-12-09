@@ -1355,6 +1355,7 @@ impl Tools {
                     .or_else(|| space.map(|s| s.path.clone()))
                     .unwrap_or_else(|| "~".into());
                 let request = RunRequest {
+                    contained: false,
                     mcp: None,
                     prompt: text,
                     harness: Some(harness),

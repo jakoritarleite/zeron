@@ -286,6 +286,15 @@ pub struct RunRequest {
     /// changing anything. Honored by harnesses that advertise it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub plan: bool,
+    /// Contained: the run may act only through the injected [`McpServer`].
+    /// The harness offers none of its own tools, loads none of the user's
+    /// settings, instructions, MCP servers or account connectors, and never
+    /// skips its permission checks, whatever `auto_approve` says. For a host
+    /// that runs a stranger's turn on the user's own agent. Honored by
+    /// Claude; other drivers ignore it, so a host decides per harness.
+    /// Additive + serde-defaulted: an old client sends an uncontained run.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub contained: bool,
     /// Harness-native session id to resume, if any.
     pub resume: Option<String>,
     /// Absolute paths of image attachments already staged on the run device

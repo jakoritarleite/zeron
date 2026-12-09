@@ -9408,6 +9408,7 @@ impl Composer {
                     .is_some();
                 let command = SessionCommandPayload::Run {
                     request: RunRequest {
+                        contained: false,
                         mcp: None,
                         prompt: content.clone(),
                         harness: resolved.harness,

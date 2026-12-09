@@ -110,6 +110,18 @@ fn mcp_config_arg(mcp: &zeron_proto::McpServer) -> String {
     .to_string()
 }
 
+/// The `--mcp-config` a (non-title) run launches with. Zeron's own server
+/// rides beside the user's configured servers (no `--strict-mcp-config`):
+/// the CLI merges an inline JSON config with settings-sourced ones. A
+/// contained run launches with `--strict-mcp-config`, so the injected server
+/// is its only one, and with none injected it has none.
+fn run_mcp_config(request: &RunRequest) -> Option<String> {
+    match &request.mcp {
+        Some(mcp) => Some(mcp_config_arg(mcp)),
+        None => request.contained.then(|| "{\"mcpServers\":{}}".to_owned()),
+    }
+}
+
 /// The `--model` value: the 1M context window is selected via a model-id
 /// suffix (`sonnet[1m]`), exactly how the CLI itself does it.
 fn model_arg(request: &RunRequest) -> Option<String> {
@@ -137,6 +149,7 @@ fn flag_settings(request: &RunRequest) -> Value {
         "fastMode": on(option_is_on(&request.model_options, "fastMode")),
         "alwaysThinkingEnabled": on(option_is_on(&request.model_options, "thinking")),
         "ultracode": on(request.reasoning == Some(ReasoningLevel::Ultracode)),
+        "disableClaudeAiConnectors": on(request.contained),
     })
 }
 
@@ -148,10 +161,16 @@ fn option_is_on(options: &serde_json::Map<String, Value>, key: &str) -> bool {
     }
 }
 
+/// Whether a run skips its permission checks: `auto_approve`, except on a
+/// contained run, which never does.
+fn auto_approve(request: &RunRequest) -> bool {
+    request.auto_approve && !request.contained
+}
+
 /// What a run may do without asking. `auto_approve` keeps meaning full
 /// access, whatever the mode says.
 fn access(request: &RunRequest) -> AccessMode {
-    if request.auto_approve {
+    if auto_approve(request) {
         AccessMode::FullAccess
     } else {
         request.access
@@ -164,7 +183,7 @@ fn access(request: &RunRequest) -> AccessMode {
 /// so no request launches with a skip-permissions flag it did not before
 /// (the CLI refuses those as root outside a sandbox).
 fn access_permission_mode(request: &RunRequest) -> &'static str {
-    if request.auto_approve {
+    if auto_approve(request) {
         return "bypassPermissions";
     }
     match request.access {
@@ -353,7 +372,7 @@ impl ClaudeHarness {
             args.push(system.into());
         }
         args.extend(["--permission-mode".into(), permission_mode(request).into()]);
-        if request.auto_approve {
+        if auto_approve(request) {
             // Full access. In plan mode the bypass is only made available —
             // the skip flag itself overrides `--permission-mode plan` — so
             // approving the plan can switch to it in place.
@@ -373,6 +392,24 @@ impl ClaudeHarness {
         if request.reasoning == Some(ReasoningLevel::Ultracode) {
             settings.insert("ultracode".into(), Value::Bool(true));
         }
+        if request.contained {
+            // None of the user's own tools, settings, instructions or MCP
+            // servers: only the injected server's tools (`--mcp-config`, see
+            // `run_with_mode`). The settings key and ENABLE_CLAUDEAI_MCP_SERVERS
+            // (`build_command`) each also keep the account's claude.ai
+            // connectors out; measured on 2.1.340 under a claude.ai login.
+            args.extend(
+                [
+                    "--tools",
+                    "",
+                    "--strict-mcp-config",
+                    "--setting-sources",
+                    "",
+                ]
+                .map(str::to_owned),
+            );
+            settings.insert("disableClaudeAiConnectors".into(), Value::Bool(true));
+        }
         if !settings.is_empty() {
             args.push("--settings".into());
             args.push(Value::Object(settings).to_string());
@@ -384,6 +421,9 @@ impl ClaudeHarness {
         let mut cmd = Command::new(exe);
         crate::compose_child_path(&mut cmd, exe);
         cmd.args(Self::launch_args(request));
+        if request.contained {
+            cmd.env("ENABLE_CLAUDEAI_MCP_SERVERS", "false");
+        }
         if let Some(resume) = &request.resume {
             cmd.arg(format!("--resume={resume}"));
         }
@@ -571,24 +611,27 @@ impl Harness for ClaudeHarness {
     fn stops_turn_in_place(&self) -> bool {
         true
     }
-    /// Same launch arguments, cwd and access. The CLI ignores the sandbox
-    /// level, and option spellings that launch the same flags are the same
-    /// runtime; supervised and full access without `auto_approve` launch
-    /// alike but answer tool calls differently.
+    /// Same launch arguments, cwd, access and containment. The CLI ignores
+    /// the sandbox level, and option spellings that launch the same flags are
+    /// the same runtime; supervised and full access without `auto_approve`
+    /// launch alike but answer tool calls differently. A contained run never
+    /// shares a process with an uncontained one, either way.
     fn same_runtime(&self, live: &RunRequest, next: &RunRequest) -> bool {
         live.cwd == next.cwd
+            && live.contained == next.contained
             && Self::launch_args(live) == Self::launch_args(next)
             && access(live) == access(next)
     }
     /// Model, context window, effort, fast mode, thinking, ultracode, the
     /// access mode and plan mode all change on the live process
     /// (`set_model`, `apply_flag_settings`, `set_permission_mode`). The
-    /// directory and `auto_approve` need a new one — the CLI switches to
+    /// directory, containment and `auto_approve` need a new one — the CLI switches to
     /// `bypassPermissions` only if it launched able to — and so does a
     /// stricter permission mode: the prompt follows the switch on stdin, so
     /// a switch the CLI refused would run it with less asked than chosen.
     fn reconfigures_in_place(&self, live: &RunRequest, next: &RunRequest) -> bool {
         live.cwd == next.cwd
+            && live.contained == next.contained
             && live.auto_approve == next.auto_approve
             && live.system == next.system
             && strictness(permission_mode(next)) <= strictness(permission_mode(live))
@@ -702,6 +745,8 @@ impl Harness for ClaudeHarness {
         request.mcp = None;
         request.model_options.clear();
         request.auto_approve = false;
+        // Locked down by its own flags below.
+        request.contained = false;
         // Its tools are off and denied: the chat's modes do not apply.
         request.access = AccessMode::default();
         request.plan = false;
@@ -731,11 +776,8 @@ impl ClaudeHarness {
                 "--setting-sources",
                 "",
             ]);
-        } else if let Some(mcp) = &request.mcp {
-            // Zeron's own server rides beside the user's configured servers
-            // (no `--strict-mcp-config`): the CLI merges an inline JSON
-            // config with settings-sourced ones.
-            cmd.args(["--mcp-config", &mcp_config_arg(mcp)]);
+        } else if let Some(config) = run_mcp_config(&request) {
+            cmd.args(["--mcp-config", &config]);
         }
         let normalizer = if let Some(session_id) = &request.resume {
             let config = crate::model_context::root(
@@ -1681,6 +1723,7 @@ mod access_tests {
 
     fn request(access: AccessMode, auto_approve: bool, plan: bool) -> RunRequest {
         RunRequest {
+            contained: false,
             mcp: None,
             prompt: "hi".into(),
             system: None,
@@ -1920,7 +1963,7 @@ mod mcp_injection_tests {
                 .into_iter()
                 .collect(),
             exclusive: false,
-};
+        };
         let parsed: Value = serde_json::from_str(&mcp_config_arg(&mcp)).unwrap();
         assert_eq!(parsed["mcpServers"]["zeron"]["command"], "/opt/zeron/zeron");
         assert_eq!(
@@ -1931,5 +1974,134 @@ mod mcp_injection_tests {
             parsed["mcpServers"]["zeron"]["env"]["ZERON_CHAT_ID"],
             "chat-1"
         );
+    }
+}
+
+#[cfg(test)]
+mod contained_tests {
+    use super::*;
+
+    fn request(contained: bool) -> RunRequest {
+        RunRequest {
+            contained,
+            mcp: Some(zeron_proto::McpServer {
+                name: "zot".into(),
+                command: "/opt/zot/zot".into(),
+                args: vec!["mcp".into()],
+                env: Default::default(),
+                exclusive: true,
+            }),
+            prompt: "hi".into(),
+            system: Some("Answer the customer.".into()),
+            harness: None,
+            model: Some("sonnet".into()),
+            reasoning: None,
+            model_options: serde_json::Map::new(),
+            cwd: "/work".into(),
+            sandbox: zeron_proto::SandboxLevel::WorkspaceWrite,
+            auto_approve: true,
+            access: AccessMode::FullAccess,
+            plan: false,
+            attachments: Vec::new(),
+            worktree: None,
+            resume: None,
+        }
+    }
+
+    /// The value right after `flag`, when the arguments carry it.
+    fn value_of<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
+        let at = args.iter().position(|arg| arg == flag)?;
+        args.get(at + 1).map(String::as_str)
+    }
+
+    #[test]
+    fn a_contained_run_launches_with_only_the_injected_server() {
+        let mut req = request(true);
+        req.model_options
+            .insert("fastMode".into(), Value::Bool(true));
+        let args = ClaudeHarness::launch_args(&req);
+        assert_eq!(value_of(&args, "--tools"), Some(""));
+        assert_eq!(value_of(&args, "--setting-sources"), Some(""));
+        assert!(args.iter().any(|arg| arg == "--strict-mcp-config"));
+        // The connector switch merges with the run's other settings.
+        let settings: Value = serde_json::from_str(value_of(&args, "--settings").unwrap()).unwrap();
+        assert_eq!(
+            settings,
+            serde_json::json!({"fastMode": true, "disableClaudeAiConnectors": true})
+        );
+        // `auto_approve` never skips a contained run's permission checks.
+        assert!(!args.iter().any(|arg| arg.contains("skip-permissions")));
+        assert_eq!(value_of(&args, "--permission-mode"), Some("default"));
+        assert_eq!(access(&req), AccessMode::FullAccess);
+        req.plan = true;
+        let args = ClaudeHarness::launch_args(&req);
+        assert!(!args.iter().any(|arg| arg.contains("skip-permissions")));
+        // The injected server is the only `--mcp-config`; without one, none.
+        let config: Value = serde_json::from_str(&run_mcp_config(&req).unwrap()).unwrap();
+        assert_eq!(
+            config["mcpServers"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .collect::<Vec<_>>(),
+            ["zot"]
+        );
+        req.mcp = None;
+        assert_eq!(run_mcp_config(&req).as_deref(), Some("{\"mcpServers\":{}}"));
+        // Live settings changes keep the connectors off.
+        assert_eq!(flag_settings(&req)["disableClaudeAiConnectors"], true);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_contained_run_turns_the_account_connectors_off_in_its_environment() {
+        let exe = PathBuf::from("/bin/echo");
+        let harness = ClaudeHarness::new();
+        let env = |req: &RunRequest| {
+            let cmd = harness.build_command(&exe, req);
+            cmd.as_std()
+                .get_envs()
+                .find(|(key, _)| *key == "ENABLE_CLAUDEAI_MCP_SERVERS")
+                .and_then(|(_, value)| value)
+                .map(|value| value.to_string_lossy().into_owned())
+        };
+        assert_eq!(env(&request(true)).as_deref(), Some("false"));
+        assert_eq!(env(&request(false)), None);
+    }
+
+    #[test]
+    fn an_uncontained_run_launches_as_before() {
+        let req = request(false);
+        let args = ClaudeHarness::launch_args(&req);
+        for flag in [
+            "--tools",
+            "--strict-mcp-config",
+            "--setting-sources",
+            "--settings",
+        ] {
+            assert!(!args.iter().any(|arg| arg == flag), "{flag}");
+        }
+        assert!(
+            args.iter()
+                .any(|arg| arg == "--dangerously-skip-permissions")
+        );
+        assert!(flag_settings(&req)["disableClaudeAiConnectors"].is_null());
+        assert!(run_mcp_config(&RunRequest { mcp: None, ..req }).is_none());
+    }
+
+    #[test]
+    fn a_contained_run_never_reuses_an_uncontained_process_or_the_reverse() {
+        let harness = ClaudeHarness::new();
+        for auto_approve in [false, true] {
+            let mut operator = request(false);
+            operator.auto_approve = auto_approve;
+            let mut contact = request(true);
+            contact.auto_approve = auto_approve;
+            assert!(!harness.same_runtime(&operator, &contact));
+            assert!(!harness.same_runtime(&contact, &operator));
+            assert!(!harness.reconfigures_in_place(&operator, &contact));
+            assert!(!harness.reconfigures_in_place(&contact, &operator));
+            assert!(harness.same_runtime(&contact, &contact.clone()));
+        }
     }
 }

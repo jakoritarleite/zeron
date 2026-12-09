@@ -147,6 +147,7 @@ impl Harness for RecordingHarness {
 
 fn request(prompt: &str) -> RunRequest {
     RunRequest {
+        contained: false,
         mcp: None,
         prompt: prompt.into(),
         harness: None,
