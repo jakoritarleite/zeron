@@ -144,13 +144,30 @@ fn model_arg(request: &RunRequest) -> Option<String> {
 /// (verified live on 2.1.286 through `get_settings`).
 fn flag_settings(request: &RunRequest) -> Value {
     let on = |set: bool| if set { Value::Bool(true) } else { Value::Null };
-    serde_json::json!({
+    let mut settings = serde_json::json!({
         "effortLevel": to_effort(request.reasoning, request.model.as_deref()),
         "fastMode": on(option_is_on(&request.model_options, "fastMode")),
         "alwaysThinkingEnabled": on(option_is_on(&request.model_options, "thinking")),
         "ultracode": on(request.reasoning == Some(ReasoningLevel::Ultracode)),
         "disableClaudeAiConnectors": on(request.contained),
-    })
+    });
+    // Only a contained run carries permission rules, so an operator's run
+    // never sends the key and its own rules stay as they are.
+    if request.contained {
+        settings["permissions"] = contained_permissions();
+    }
+    settings
+}
+
+/// The permission rules a contained run launches with: Read denied. The CLI
+/// expands an `@path` in any user message (a file, a directory listing, an
+/// image, a notebook; `~`, absolute or relative) by calling its built-in
+/// Read itself, `--tools ""` or not, and `--disallowed-tools Read` doesn't
+/// stop it; a Read deny rule does, on the first message and on a steer alike.
+/// Measured on 2.1.340: no other built-in takes part (denying Glob, Grep,
+/// LS, NotebookRead, WebFetch and Bash without Read stops none of them).
+fn contained_permissions() -> Value {
+    serde_json::json!({"deny": ["Read"]})
 }
 
 fn option_is_on(options: &serde_json::Map<String, Value>, key: &str) -> bool {
@@ -409,6 +426,7 @@ impl ClaudeHarness {
                 .map(str::to_owned),
             );
             settings.insert("disableClaudeAiConnectors".into(), Value::Bool(true));
+            settings.insert("permissions".into(), contained_permissions());
         }
         if !settings.is_empty() {
             args.push("--settings".into());
@@ -417,13 +435,33 @@ impl ClaudeHarness {
         args
     }
 
+    /// The environment a run sets on the CLI beside what it inherits: a
+    /// contained run keeps the account's claude.ai connectors out.
+    fn launch_env(request: &RunRequest) -> Vec<(&'static str, &'static str)> {
+        if request.contained {
+            vec![("ENABLE_CLAUDEAI_MCP_SERVERS", "false")]
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// The arguments and environment a run of `request` launches the CLI
+    /// with (its `--mcp-config` included), apart from a session it resumes:
+    /// what `run` spawns, from the same parts, for a caller to check what a
+    /// contained run is held to.
+    pub fn launch_line(request: &RunRequest) -> (Vec<String>, Vec<(&'static str, &'static str)>) {
+        let mut args = Self::launch_args(request);
+        if let Some(config) = run_mcp_config(request) {
+            args.extend(["--mcp-config".to_owned(), config]);
+        }
+        (args, Self::launch_env(request))
+    }
+
     fn build_command(&self, exe: &PathBuf, request: &RunRequest) -> Command {
         let mut cmd = Command::new(exe);
         crate::compose_child_path(&mut cmd, exe);
         cmd.args(Self::launch_args(request));
-        if request.contained {
-            cmd.env("ENABLE_CLAUDEAI_MCP_SERVERS", "false");
-        }
+        cmd.envs(Self::launch_env(request));
         if let Some(resume) = &request.resume {
             cmd.arg(format!("--resume={resume}"));
         }
@@ -2027,7 +2065,11 @@ mod contained_tests {
         let settings: Value = serde_json::from_str(value_of(&args, "--settings").unwrap()).unwrap();
         assert_eq!(
             settings,
-            serde_json::json!({"fastMode": true, "disableClaudeAiConnectors": true})
+            serde_json::json!({
+                "fastMode": true,
+                "disableClaudeAiConnectors": true,
+                "permissions": {"deny": ["Read"]},
+            })
         );
         // `auto_approve` never skips a contained run's permission checks.
         assert!(!args.iter().any(|arg| arg.contains("skip-permissions")));
@@ -2048,8 +2090,25 @@ mod contained_tests {
         );
         req.mcp = None;
         assert_eq!(run_mcp_config(&req).as_deref(), Some("{\"mcpServers\":{}}"));
-        // Live settings changes keep the connectors off.
+        // Live settings changes keep the connectors off and Read denied.
         assert_eq!(flag_settings(&req)["disableClaudeAiConnectors"], true);
+        assert_eq!(
+            flag_settings(&req)["permissions"],
+            serde_json::json!({"deny": ["Read"]})
+        );
+    }
+
+    #[test]
+    fn a_contained_launch_line_is_what_a_run_spawns() {
+        let req = request(true);
+        let (args, env) = ClaudeHarness::launch_line(&req);
+        let mut spawned = ClaudeHarness::launch_args(&req);
+        spawned.extend(["--mcp-config".to_owned(), run_mcp_config(&req).unwrap()]);
+        assert_eq!(args, spawned);
+        assert_eq!(env, [("ENABLE_CLAUDEAI_MCP_SERVERS", "false")]);
+        let (args, env) = ClaudeHarness::launch_line(&request(false));
+        assert!(!args.iter().any(|arg| arg == "--strict-mcp-config"));
+        assert!(env.is_empty());
     }
 
     #[cfg(unix)]
@@ -2086,6 +2145,7 @@ mod contained_tests {
                 .any(|arg| arg == "--dangerously-skip-permissions")
         );
         assert!(flag_settings(&req)["disableClaudeAiConnectors"].is_null());
+        assert!(flag_settings(&req).get("permissions").is_none());
         assert!(run_mcp_config(&RunRequest { mcp: None, ..req }).is_none());
     }
 
